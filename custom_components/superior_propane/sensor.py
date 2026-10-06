@@ -65,7 +65,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
                 # Consumption sensors for energy dashboard
                 SuperiorPropaneConsumptionTotalSensor(coordinator, tank_data),
                 SuperiorPropaneConsumptionRateSensor(coordinator, tank_data),
-                SuperiorPropaneAveragePriceSensor(coordinator, tank_data),
+                SuperiorPropaneAveragePriceLiterSensor(coordinator, tank_data),
+                SuperiorPropaneAveragePriceCubicMeterSensor(coordinator, tank_data),
                 # Data quality sensor
                 SuperiorPropaneDataQualitySensor(coordinator, tank_data),
             ]
@@ -216,21 +217,19 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_consumption_total"
         self._attr_name = "Total Consumption"
-        self._attr_native_unit_of_measurement = UnitOfVolume.LITERS
+        self._attr_native_unit_of_measurement = "m³"
         self._attr_device_class = SensorDeviceClass.GAS
         self._attr_state_class = SensorStateClass.TOTAL_INCREASING
         self._attr_icon = "mdi:fire"
 
     @property
     def native_value(self) -> float | None:
-        """Return total consumption in liters."""
+        """Return total consumption in cubic meters."""
         tank_data = self._get_tank_data()
         if not tank_data:
             return None
 
-        # Convert from m³ to L
-        consumption_m3 = tank_data.get("consumption_total", 0.0)
-        return round(consumption_m3 / LITERS_TO_CUBIC_METERS, 2)
+        return tank_data.get("consumption_total", 0.0)
 
 
 class SuperiorPropaneConsumptionRateSensor(SuperiorPropaneEntity, SensorEntity):
@@ -321,25 +320,51 @@ class SuperiorPropaneDataQualitySensor(SuperiorPropaneEntity, SensorEntity):
             return "mdi:shield-outline"
 
 
-class SuperiorPropaneAveragePriceSensor(SuperiorPropaneEntity, SensorEntity):
-    """Average price paid sensor."""
+class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity):
+    """Average price per liter (for display)."""
 
     def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
-        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price"
-        self._attr_name = "Average Price Paid"
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_liter"
+        self._attr_name = "Average Price (L)"
         self._attr_native_unit_of_measurement = "CAD/L"
         self._attr_device_class = SensorDeviceClass.MONETARY
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
+        self._attr_suggested_display_precision = 3
 
     @property
     def native_value(self) -> float | None:
-        """Return the average price per liter, rounded to two decimal places."""
+        """Return the average price per liter."""
         orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
         if orders_data:
-            price = orders_data.get("average_price")
+            price = orders_data.get("average_price_liter")
+            if price is not None:
+                return round(price, 3)
+        return None
+
+
+class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneEntity, SensorEntity):
+    """Average price per cubic meter (for Energy Dashboard)."""
+
+    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, tank_data)
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_m3"
+        self._attr_name = "Average Price (m³)"
+        self._attr_native_unit_of_measurement = "CAD/m³"
+        self._attr_device_class = SensorDeviceClass.MONETARY
+        self._attr_state_class = None
+        self._attr_icon = "mdi:cash-multiple"
+        self._attr_suggested_display_precision = 2
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the average price per cubic meter."""
+        orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
+        if orders_data:
+            price = orders_data.get("average_price_m3")
             if price is not None:
                 return round(price, 2)
         return None
