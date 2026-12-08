@@ -95,7 +95,6 @@ Copy the `custom_components/superior_propane` to your custom_components folder. 
 
 ### To do
 
-- [ ] Ability to configure this custom component via entries in the configuration.yaml file
 - [ ] Add delivery switch when 'adds_delivery_date' is not declared
 
 ### Completed
