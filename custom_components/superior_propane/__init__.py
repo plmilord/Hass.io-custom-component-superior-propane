@@ -24,12 +24,13 @@ PLATFORMS: list[Platform] = [Platform.SENSOR]
 async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry) -> bool:
     """Set up Superior Propane integration from a config entry."""
     coordinator = SuperiorPropaneDataUpdateCoordinator(hass=hass, config_entry=entry)
-    # Dedicated session: the client clears its cookies and may close/recreate
-    # the session, which must never affect Home Assistant's shared session.
+    # Dedicated session (own cookie jar, shared HA connector). The client clears
+    # its cookies and may recreate the session; it releases it with detach() on
+    # unload or setup failure, hence auto_cleanup=False.
     client = SuperiorPropaneApiClient(
         username=entry.data[CONF_USERNAME],
         password=entry.data[CONF_PASSWORD],
-        session_factory=lambda: async_create_clientsession(hass),
+        session_factory=lambda: async_create_clientsession(hass, auto_cleanup=False),
     )
     entry.runtime_data = SuperiorPropaneData(
         client=client,
