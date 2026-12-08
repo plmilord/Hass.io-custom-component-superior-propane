@@ -51,15 +51,24 @@ class SuperiorPropaneApiClient:
         username: str,
         password: str,
         session_factory: Callable[[], aiohttp.ClientSession] | None = None,
+        max_retries: int = MAX_API_RETRIES,
+        retry_delay: float = RETRY_DELAY_SECONDS,
+        post_login_delay: float = 8,
     ) -> None:
         """Initialize the API client.
 
         The client owns its HTTP session: it clears the cookie jar on every update
         and may recreate the session, so it must never be Home Assistant's shared
         session. Pass a factory that returns a dedicated session.
+
+        The retry settings default to the patient values used for background
+        polling; the config flow passes smaller ones so the form answers quickly.
         """
         self._username = username
         self._password = password
+        self._max_retries = max(1, max_retries)
+        self._retry_delay = retry_delay
+        self._post_login_delay = post_login_delay
         self._authenticated = False
         self._auth_in_progress = False
         self._session_corrupted = False
@@ -182,7 +191,7 @@ class SuperiorPropaneApiClient:
 
         if not self._authenticated:
             await self._authenticate()
-            await asyncio.sleep(8)
+            await asyncio.sleep(self._post_login_delay)
 
     async def _ensure_valid_session(self) -> None:
         """Recreate the session if it is suspected of being corrupted."""
@@ -207,7 +216,7 @@ class SuperiorPropaneApiClient:
 
         # If not found, fetch login page to set the cookie
         LOGGER.debug("CSRF cookie not found - fetching login page to initialize")
-        for attempt in range(1, MAX_API_RETRIES + 1):
+        for attempt in range(1, self._max_retries + 1):
             try:
                 async with async_timeout.timeout(60):
                     response = await self._session.get(LOGIN_PAGE_URL, headers=self._headers)
@@ -220,14 +229,14 @@ class SuperiorPropaneApiClient:
                         return cookie.value
 
                 LOGGER.warning("CSRF token still not found after fetching page (attempt %d)", attempt)
-                if attempt == MAX_API_RETRIES:
+                if attempt == self._max_retries:
                     raise SuperiorPropaneApiClientAuthenticationError("CSRF cookie 'csrf_cookie_name' not found")
 
                 await asyncio.sleep(3 + (attempt * 2))
 
             except (asyncio.TimeoutError, SuperiorPropaneApiClientCommunicationError) as e:
                 LOGGER.warning("Timeout getting CSRF token (attempt %d): %s", attempt, e)
-                if attempt == MAX_API_RETRIES:
+                if attempt == self._max_retries:
                     raise SuperiorPropaneApiClientCommunicationError("Timeout getting CSRF token after retries")
 
         raise SuperiorPropaneApiClientAuthenticationError("Unable to obtain CSRF token")
@@ -236,7 +245,7 @@ class SuperiorPropaneApiClient:
         """Get orders history and compute totals."""
         orders_totals = {"total_litres": 0, "total_cost": 0.0}
 
-        for attempt in range(1, MAX_API_RETRIES + 1):
+        for attempt in range(1, self._max_retries + 1):
             try:
                 csrf_token = await self._get_csrf_token()
                 payload = {
@@ -284,11 +293,11 @@ class SuperiorPropaneApiClient:
 
             except (asyncio.TimeoutError, SuperiorPropaneApiClientCommunicationError) as e:
                 LOGGER.debug("Error getting orders (attempt %d): %s", attempt, e)
-                if attempt == MAX_API_RETRIES:
+                if attempt == self._max_retries:
                     self._session_corrupted = True
-                    LOGGER.debug("Marking session as corrupted after %d failed tank attempts – will recreate on next update",   )
+                    LOGGER.debug("Marking session as corrupted after %d failed order attempts – will recreate on next update", self._max_retries)
                     raise SuperiorPropaneApiClientCommunicationError("Failed to get orders after retries")
-                await asyncio.sleep(RETRY_DELAY_SECONDS + (attempt * 10))
+                await asyncio.sleep(self._retry_delay + (attempt * 10))
 
             except SuperiorPropaneApiClientAuthenticationError:
                 raise  # Propagate for re-authentication
@@ -303,7 +312,7 @@ class SuperiorPropaneApiClient:
         finished = False
 
         while not finished:
-            for attempt in range(1, MAX_API_RETRIES + 1):
+            for attempt in range(1, self._max_retries + 1):
                 try:
                     csrf_token = await self._get_csrf_token()
                     payload = {
@@ -366,23 +375,23 @@ class SuperiorPropaneApiClient:
 
                 except json.JSONDecodeError as json_error:
                     LOGGER.debug("JSON parse error (attempt %d): %s. Raw: %s", attempt, json_error, data_html[:200].replace("\n", " ").strip())
-                    if attempt == MAX_API_RETRIES:
+                    if attempt == self._max_retries:
                         if tanks_data:
                             LOGGER.warning("JSON error but returning %d tanks already collected", len(tanks_data))
                             return tanks_data
                         raise SuperiorPropaneApiClientError("Failed to get valid JSON after retries") from json_error
-                    await asyncio.sleep(RETRY_DELAY_SECONDS + (attempt * 10))
+                    await asyncio.sleep(self._retry_delay + (attempt * 10))
 
                 except (asyncio.TimeoutError, SuperiorPropaneApiClientCommunicationError) as e:
                     LOGGER.debug("Error getting tanks (attempt %d): %s", attempt, e)
-                    if attempt == MAX_API_RETRIES:
+                    if attempt == self._max_retries:
                         if tanks_data:
                             LOGGER.warning("API error but returning %d tanks already collected", len(tanks_data))
                             return tanks_data
                         self._session_corrupted = True
-                        LOGGER.debug("Marking session as corrupted after %d failed tank attempts", MAX_API_RETRIES)
+                        LOGGER.debug("Marking session as corrupted after %d failed tank attempts", self._max_retries)
                         raise SuperiorPropaneApiClientCommunicationError("Tank API timeout after retries")
-                    await asyncio.sleep(RETRY_DELAY_SECONDS + (attempt * 10))
+                    await asyncio.sleep(self._retry_delay + (attempt * 10))
 
                 except SuperiorPropaneApiClientAuthenticationError:
                     raise  # Propagate for re-authentication
@@ -405,7 +414,7 @@ class SuperiorPropaneApiClient:
             "x-requested-with": "XMLHttpRequest",
         })
 
-        for attempt in range(1, MAX_API_RETRIES + 1):
+        for attempt in range(1, self._max_retries + 1):
             try:
                 async with async_timeout.timeout(60):
                     response = await self._session.post(LOGIN_URL, headers=login_headers, data=payload, allow_redirects=True)
@@ -423,33 +432,49 @@ class SuperiorPropaneApiClient:
 
             except asyncio.TimeoutError as e:
                 LOGGER.warning("Timeout during login (attempt %d): %s", attempt, e)
-                if attempt == MAX_API_RETRIES:
+                if attempt == self._max_retries:
                     raise SuperiorPropaneApiClientCommunicationError("Login timeout after retries")
                 await asyncio.sleep(3 + (attempt * 2))
 
             except SuperiorPropaneApiClientAuthenticationError as e:
                 LOGGER.warning("Authentication error (attempt %d): %s", attempt, e)
-                if attempt == MAX_API_RETRIES:
+                if attempt == self._max_retries:
                     raise
                 await asyncio.sleep(3 + (attempt * 2))
 
     def _parse_tank_json(self, tank: dict, tank_number: int) -> dict[str, Any] | None:
-        """Parse a single tank from JSON data."""
-        try:
-            address = tank.get("adds_location", "Unknown")
-            current_volume = tank.get("adds_fill", "Unknown")
-            customer_number = tank.get("adds_customer_number", "Unknown")
-            is_on_delivery_plan = tank.get("isOnDeliveryPlan") == "1"
-            last_delivery = tank.get("adds_last_fill", "Unknown").split(" ")[0]
-            last_reading = tank.get("adds_last_reading", "Unknown")
-            level = tank.get("adds_fill_percentage", "Unknown")
-            tank_id = tank.get("adds_tank_id", "Unknown")
-            tank_name = tank.get("tank_name", "Unknown")
-            tank_serial_number = tank.get("adds_serial_number", "Unknown").strip()
-            tank_size = tank.get("adds_tank_size", "Unknown")
-        except (AttributeError, ValueError, TypeError) as e:
-            LOGGER.warning("Error parsing tank JSON %d: %s", tank_number, e)
+        """Parse a single tank from JSON data.
+
+        Missing, null or empty fields become "Unknown" instead of raising, so one
+        absent value (e.g. no delivery yet) no longer drops the whole tank.
+        """
+        if not isinstance(tank, dict):
+            LOGGER.warning("Error parsing tank JSON %d: unexpected type %s", tank_number, type(tank).__name__)
             return None
+
+        def field(key: str) -> Any:
+            value = tank.get(key)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                return "Unknown"
+            return value.strip() if isinstance(value, str) else value
+
+        tank_id = field("adds_tank_id")
+        if tank_id == "Unknown":
+            LOGGER.warning("Skipping tank %d: no tank id in API data", tank_number)
+            return None
+
+        address = field("adds_location")
+        current_volume = field("adds_fill")
+        customer_number = field("adds_customer_number")
+        is_on_delivery_plan = str(tank.get("isOnDeliveryPlan")) == "1"
+        last_delivery = field("adds_last_fill")
+        if last_delivery != "Unknown":
+            last_delivery = str(last_delivery).split(" ")[0]
+        last_reading = field("adds_last_reading")
+        level = field("adds_fill_percentage")
+        tank_name = field("tank_name")
+        tank_serial_number = field("adds_serial_number")
+        tank_size = field("adds_tank_size")
         return {
             "address": address,
             "current_volume": current_volume,

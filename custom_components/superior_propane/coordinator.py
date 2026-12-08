@@ -64,6 +64,8 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         self.config_entry = config_entry
         self._previous_readings: dict[str, float] = {}
         self._consumption_totals: dict[str, float] = {}
+        self._consumption_rates: dict[str, float] = {}  # m³/h, per tank
+        self._last_change: dict[str, dict[str, Any]] = {}  # {"volume", "time"} of the last volume change
         self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._data_quality_flags: dict[str, str] = {}
         self._use_dynamic_thresholds = config_entry.data.get("adaptive_thresholds", True)
@@ -77,6 +79,8 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         if stored_data:
             self._consumption_totals = stored_data.get("consumption_totals", {})
             self._previous_readings = stored_data.get("previous_readings", {})
+            self._consumption_rates = stored_data.get("consumption_rates", {})
+            self._last_change = stored_data.get("last_change", {})
             LOGGER.debug("Loaded consumption data: %s", self._consumption_totals)
 
     async def async_save_consumption_data(self) -> None:
@@ -85,59 +89,33 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             "version": STORAGE_VERSION,
             "consumption_totals": self._consumption_totals,
             "previous_readings": self._previous_readings,
+            "consumption_rates": self._consumption_rates,
+            "last_change": self._last_change,
             "last_updated": datetime.now(UTC).isoformat(),
         }
         await self._store.async_save(data)
         LOGGER.debug("Saved consumption data: %s", self._consumption_totals)
 
-    def _calculate_dynamic_thresholds(self, tank_size: float, update_interval_hours: float) -> tuple[float, float]:
-        """Calculate dynamic consumption thresholds based on tank size and update interval."""
-        # Use overrides if BOTH are provided
-        if (self._min_threshold_override is not None and self._max_threshold_override is not None):
-            return self._min_threshold_override, self._max_threshold_override
+    def _calculate_dynamic_thresholds(self, tank_size: float, elapsed_hours: float) -> tuple[float, float]:
+        """Return (min, max) consumption thresholds in liters for the elapsed period.
 
-        # Use individual overrides with dynamic calculation for the other
-        if (self._min_threshold_override is not None or self._max_threshold_override is not None):
-            if self._use_dynamic_thresholds:
-                # Calculate dynamic values
-                min_dynamic = (tank_size * MIN_CONSUMPTION_PERCENTAGE * update_interval_hours)
-                max_dynamic = (tank_size * MAX_CONSUMPTION_PERCENTAGE * update_interval_hours)
-                min_dynamic = max(ABSOLUTE_MIN_CONSUMPTION, min_dynamic)
-                max_dynamic = min(ABSOLUTE_MAX_CONSUMPTION, max_dynamic)
-
-                # Use override if provided, otherwise use dynamic
-                min_threshold = (
-                    self._min_threshold_override
-                    if self._min_threshold_override is not None
-                    else min_dynamic
-                )
-                max_threshold = (
-                    self._max_threshold_override
-                    if self._max_threshold_override is not None
-                    else max_dynamic
-                )
-                return min_threshold, max_threshold
-            else:
-                # Use overrides with defaults for missing values
-                return (
-                    (
-                        self._min_threshold_override
-                        if self._min_threshold_override is not None
-                        else DEFAULT_MIN_CONSUMPTION_LITERS
-                    ),
-                    (
-                        self._max_threshold_override
-                        if self._max_threshold_override is not None
-                        else DEFAULT_MAX_CONSUMPTION_LITERS
-                    ),
-                )
-
+        As documented in the options, the configured min/max values are only used
+        when dynamic thresholds are disabled. The config flow always stores them,
+        so they must not take precedence over the dynamic calculation.
+        """
         if not self._use_dynamic_thresholds:
-            return DEFAULT_MIN_CONSUMPTION_LITERS, DEFAULT_MAX_CONSUMPTION_LITERS
+            return (
+                self._min_threshold_override
+                if self._min_threshold_override is not None
+                else DEFAULT_MIN_CONSUMPTION_LITERS,
+                self._max_threshold_override
+                if self._max_threshold_override is not None
+                else DEFAULT_MAX_CONSUMPTION_LITERS,
+            )
 
-        # Dynamic calculation based on tank size
-        min_consumption = tank_size * MIN_CONSUMPTION_PERCENTAGE * update_interval_hours
-        max_consumption = tank_size * MAX_CONSUMPTION_PERCENTAGE * update_interval_hours
+        # Dynamic calculation based on tank size and the time actually elapsed
+        min_consumption = tank_size * MIN_CONSUMPTION_PERCENTAGE * elapsed_hours
+        max_consumption = tank_size * MAX_CONSUMPTION_PERCENTAGE * elapsed_hours
 
         # Apply absolute bounds for safety
         min_consumption = max(ABSOLUTE_MIN_CONSUMPTION, min_consumption)
@@ -220,8 +198,24 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             LOGGER.warning("Invalid volume or size for tank %s, skipping consumption", tank_id)
             return
 
-        update_interval_hours = self.update_interval.total_seconds() / SECONDS_PER_HOUR
-        min_threshold, max_threshold = self._calculate_dynamic_thresholds(tank_size, update_interval_hours)
+        # SMART tank readings change less often than we poll, and the poll interval
+        # varies (retry interval after errors). Measure the time actually elapsed
+        # since the volume last changed instead of assuming one update interval.
+        now = datetime.now(UTC)
+        last_change = self._last_change.get(tank_id)
+        elapsed_hours: float | None = None
+        if last_change:
+            try:
+                last_change_time = datetime.fromisoformat(last_change["time"])
+                elapsed_hours = (now - last_change_time).total_seconds() / SECONDS_PER_HOUR
+            except (KeyError, TypeError, ValueError):
+                elapsed_hours = None
+        threshold_hours = (
+            elapsed_hours
+            if elapsed_hours and elapsed_hours > 0
+            else self._normal_interval.total_seconds() / SECONDS_PER_HOUR
+        )
+        min_threshold, max_threshold = self._calculate_dynamic_thresholds(tank_size, threshold_hours)
 
         previous_liters = self._previous_readings.get(tank_id, current_volume)
         consumption_liters = previous_liters - current_volume
@@ -290,9 +284,6 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
                     self._consumption_totals[tank_id],
                 )
 
-        # Store actual previous reading BEFORE updating for rate calculation
-        actual_previous = self._previous_readings.get(tank_id)
-
         # Update previous reading
         self._previous_readings[tank_id] = current_volume
 
@@ -300,22 +291,19 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         # This is the TOTAL_INCREASING value that Home Assistant uses
         tank["consumption_total"] = self._consumption_totals.get(tank_id, 0.0)
 
-        # Calculate instantaneous consumption rate based on last reading interval
-        # This is for informational purposes only - Energy Dashboard doesn't use this
-        if actual_previous is not None and update_interval_hours > 0:
-            consumption_liters = actual_previous - current_volume
+        # Average consumption rate between the last two volume changes (informational,
+        # not used by the Energy Dashboard). It is only recomputed when the volume
+        # changes and held in between, so it no longer drops to 0 on polls where the
+        # SMART tank has not reported, nor spikes when the retry interval is active.
+        if consumption_liters != 0 or last_change is None:
+            if consumption_liters > 0 and elapsed_hours and elapsed_hours > 0:
+                self._consumption_rates[tank_id] = round(
+                    consumption_liters * LITERS_TO_CUBIC_METERS / elapsed_hours, 4
+                )
+            # A refill says nothing about usage: keep the previous rate
+            self._last_change[tank_id] = {"volume": current_volume, "time": now.isoformat()}
 
-            if consumption_liters > 0:
-                try:
-                    consumption_m3 = consumption_liters * LITERS_TO_CUBIC_METERS
-                    tank["consumption_rate"] = round(consumption_m3 / update_interval_hours, 4)
-                except (ZeroDivisionError, ArithmeticError):
-                    LOGGER.warning("Error calculating consumption rate for tank %s", tank_id)
-                    tank["consumption_rate"] = 0.0
-            else:
-                tank["consumption_rate"] = 0.0
-        else:
-            tank["consumption_rate"] = 0.0
+        tank["consumption_rate"] = self._consumption_rates.get(tank_id, 0.0)
 
         # Add data quality indicator
         tank["data_quality"] = self._data_quality_flags.get(tank_id, "Unknown")

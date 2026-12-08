@@ -47,16 +47,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
         raise ConfigEntryNotReady(f"Setup failed: {err}") from err
 
     entry.async_on_unload(client.async_close)
+    # No update listener: the options flow and re-auth flow each schedule exactly
+    # one reload themselves (a listener would reload a second time).
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-
-
-async def async_reload_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry) -> None:
-    """Reload config entry."""
-    await hass.config_entries.async_reload(entry.entry_id)

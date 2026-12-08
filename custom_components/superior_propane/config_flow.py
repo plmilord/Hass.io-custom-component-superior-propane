@@ -167,6 +167,9 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             username=username,
             password=password,
             session_factory=lambda: async_create_clientsession(self.hass),
+            # Fail fast: the default polling retries could keep the form spinning for minutes
+            max_retries=2,
+            retry_delay=0,
         )
         try:
             if not await client.async_test_connection():
@@ -213,7 +216,8 @@ class SuperiorPropaneOptionsFlowHandler(config_entries.OptionsFlow):
             data = dict(self.config_entry.data)
             data.update(user_input)
             self.hass.config_entries.async_update_entry(self.config_entry, data=data)
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
+            # Single reload, scheduled after the flow finishes (no update listener)
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
             return self.async_create_entry(title="", data={})
 
         return self.async_show_form(step_id="init", data_schema=self._get_options_schema())

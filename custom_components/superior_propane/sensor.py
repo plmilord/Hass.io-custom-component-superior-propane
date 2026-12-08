@@ -331,7 +331,6 @@ class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_liter"
         self._attr_name = "Average Price (L)"
         self._attr_native_unit_of_measurement = "CAD/L"
-        self._attr_device_class = SensorDeviceClass.MONETARY
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
         self._attr_suggested_display_precision = 3
@@ -356,7 +355,6 @@ class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneEntity, SensorE
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_m3"
         self._attr_name = "Average Price (m³)"
         self._attr_native_unit_of_measurement = "CAD/m³"
-        self._attr_device_class = SensorDeviceClass.MONETARY
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
         self._attr_suggested_display_precision = 2
