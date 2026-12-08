@@ -20,16 +20,27 @@
                     "min_consumption_threshold": "Only used when dynamic thresholds are disabled. Consumption below this will be logged but still recorded.",
                     "max_consumption_threshold": "Only used when dynamic thresholds are disabled. Consumption above this will be flagged as anomalous but still recorded."
                 }
+            },
+            "reauth_confirm": {
+                "title": "Re-authenticate Superior Propane",
+                "description": "Your Superior Propane credentials are no longer accepted. Enter your current password to restore the connection.",
+                "data": {
+                    "username": "Email address",
+                    "password": "Password"
+                }
             }
         },
         "error": {
             "auth": "Invalid credentials. Please check your email and password.",
             "connection": "Unable to connect to Superior Propane servers.",
             "unknown": "Unknown error occurred.",
-            "invalid_thresholds": "Minimum threshold must be less than maximum threshold."
+            "invalid_thresholds": "Minimum threshold must be less than maximum threshold.",
+            "no_tanks": "Login succeeded, but no propane tank was found on this account."
         },
         "abort": {
-            "already_configured": "This Superior Propane account is already configured."
+            "already_configured": "This Superior Propane account is already configured.",
+            "reauth_successful": "Re-authentication was successful.",
+            "wrong_account": "These credentials belong to a different Superior Propane account. Use the account originally configured, or add a new integration entry."
         }
     },
     "options": {

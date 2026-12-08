@@ -14,6 +14,7 @@ from .api import (
     SuperiorPropaneApiClientCommunicationError,
     SuperiorPropaneApiClientAuthenticationError,
     SuperiorPropaneApiClientError,
+    SuperiorPropaneApiClientInvalidCredentialsError,
 )
 from .const import (
     ABSOLUTE_MAX_CONSUMPTION,
@@ -199,7 +200,16 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
     def _process_tank_consumption(self, tank: dict[str, Any]) -> None:
         """Process tank data for consumption calculation."""
         tank_id = tank.get("tank_id", "Unknown")
+
+        # Always expose the stored running total, even when this reading is skipped.
+        # The Total Consumption sensor is TOTAL_INCREASING: if it ever reported 0 and
+        # then the real total again, Home Assistant would treat it as a meter reset
+        # and count the whole total a second time in the Energy Dashboard.
+        if tank_id in self._consumption_totals:
+            tank["consumption_total"] = self._consumption_totals[tank_id]
+
         if not self._validate_tank_data(tank):
+            tank["data_quality"] = self._data_quality_flags.get(tank_id, "Unknown")
             LOGGER.warning("Skipping consumption calculation for tank %s due to invalid data", tank_id)
             return
 
@@ -368,6 +378,11 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
                 "tanks": tanks_data,
                 "orders": self.orders_data
             }
+
+        except SuperiorPropaneApiClientInvalidCredentialsError as exception:
+            # The site rejected the username/password: start Home Assistant's re-auth flow
+            self.update_interval = self._normal_interval
+            raise ConfigEntryAuthFailed(f"Invalid credentials: {exception}") from exception
 
         except SuperiorPropaneApiClientAuthenticationError as exception:
             self.update_interval = self._retry_interval

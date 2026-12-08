@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,10 @@ class SuperiorPropaneApiClientAuthenticationError(Exception):
     """Exception to indicate an authentication error."""
 
 
+class SuperiorPropaneApiClientInvalidCredentialsError(SuperiorPropaneApiClientAuthenticationError):
+    """Exception to indicate that the site rejected the username or password."""
+
+
 class SuperiorPropaneApiClientCommunicationError(Exception):
     """Exception to indicate a communication error."""
 
@@ -41,15 +46,26 @@ class SuperiorPropaneApiClientError(Exception):
 class SuperiorPropaneApiClient:
     """Superior Propane API Client."""
 
-    def __init__(self, username: str, password: str, session: aiohttp.ClientSession | None = None) -> None:
-        """Initialize the API client."""
+    def __init__(
+        self,
+        username: str,
+        password: str,
+        session_factory: Callable[[], aiohttp.ClientSession] | None = None,
+    ) -> None:
+        """Initialize the API client.
+
+        The client owns its HTTP session: it clears the cookie jar on every update
+        and may recreate the session, so it must never be Home Assistant's shared
+        session. Pass a factory that returns a dedicated session.
+        """
         self._username = username
         self._password = password
         self._authenticated = False
         self._auth_in_progress = False
         self._session_corrupted = False
 
-        self._session = session or aiohttp.ClientSession()
+        self._session_factory = session_factory or aiohttp.ClientSession
+        self._session = self._session_factory()
 
         self._headers = {
             "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -84,16 +100,17 @@ class SuperiorPropaneApiClient:
         return tanks_data, orders_totals
 
     async def async_test_connection(self) -> bool:
-        """Test if we can connect and authenticate."""
-        try:
-            tanks_data = await self.async_get_all_data()
-            return len(tanks_data) > 0
+        """Log in and fetch data; return True if the account has at least one tank.
 
-        except SuperiorPropaneApiClientAuthenticationError:
-            return False
+        API errors are not swallowed so callers can tell bad credentials from
+        connection problems.
+        """
+        tanks_data, _ = await self.async_get_all_data()
+        return len(tanks_data) > 0
 
-        except SuperiorPropaneApiClientError:
-            return False
+    async def async_close(self) -> None:
+        """Close the client's own HTTP session."""
+        await self._session.close()
 
     async def _authenticate(self) -> None:
         if self._auth_in_progress:
@@ -134,6 +151,10 @@ class SuperiorPropaneApiClient:
             self._authenticated = False
             raise
 
+        except aiohttp.ClientError as e:
+            self._authenticated = False
+            raise SuperiorPropaneApiClientCommunicationError(f"Network error during authentication: {e}") from e
+
         except Exception as e:
             self._authenticated = False
             raise SuperiorPropaneApiClientAuthenticationError(f"Authentication failed: {str(e)}") from e
@@ -168,7 +189,7 @@ class SuperiorPropaneApiClient:
         if self._session_corrupted:
             LOGGER.debug("Destroying corrupted aiohttp session and creating a new one")
             await self._session.close()
-            self._session = aiohttp.ClientSession()
+            self._session = self._session_factory()
             self._session_corrupted = False
             self._authenticated = False
 
@@ -394,7 +415,7 @@ class SuperiorPropaneApiClient:
                     return
 
                 if "individualLogin" in str(response.url):
-                    raise SuperiorPropaneApiClientAuthenticationError("Login failed - redirected to login")
+                    raise SuperiorPropaneApiClientInvalidCredentialsError("Login failed - redirected to login")
 
                 data_html = await response.text()
 

@@ -229,7 +229,9 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         if not tank_data:
             return None
 
-        return tank_data.get("consumption_total", 0.0)
+        # None (unknown) rather than 0.0 when no total is available: a drop to 0
+        # would be seen as a meter reset and double-count in the Energy Dashboard.
+        return tank_data.get("consumption_total")
 
 
 class SuperiorPropaneConsumptionRateSensor(SuperiorPropaneEntity, SensorEntity):
