@@ -37,7 +37,8 @@ from .polling import MAX_DETECTIONS, expected_interval, next_poll_delay
 
 STORAGE_VERSION = 1
 # Up to v2.1 every config entry shared this single file, so two accounts
-# overwrote each other's totals. It is now only read once to migrate data.
+# overwrote each other's totals. It is read to migrate data, then deleted once
+# every entry has its own file.
 LEGACY_STORAGE_KEY = "superior_propane_consumption"
 
 
@@ -165,13 +166,15 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_load_consumption_data(self) -> None:
         """Load consumption data from storage."""
         stored_data = await self._store.async_load()
-        if not stored_data:
+        legacy_store = Store(self.hass, STORAGE_VERSION, LEGACY_STORAGE_KEY)
+        legacy_data = await legacy_store.async_load()
+        migrated = False
+        if not stored_data and legacy_data:
             # First start since per-entry storage: migrate from the shared legacy file.
             # Values are keyed by tank id, so each entry only ever uses its own tanks.
-            # The legacy file is kept, as other entries may still need to migrate.
-            stored_data = await Store(self.hass, STORAGE_VERSION, LEGACY_STORAGE_KEY).async_load()
-            if stored_data:
-                LOGGER.info("Migrating consumption data from shared storage to this entry's storage")
+            LOGGER.info("Migrating consumption data from shared storage to this entry's storage")
+            stored_data = legacy_data
+            migrated = True
         if stored_data:
             self._consumption_totals = stored_data.get("consumption_totals", {})
             self._previous_readings = stored_data.get("previous_readings", {})
@@ -185,6 +188,19 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             except (TypeError, ValueError):
                 self._last_poll = None
             LOGGER.debug("Loaded consumption data: %s", self._consumption_totals)
+
+        if legacy_data:
+            if migrated:
+                await self.async_save_consumption_data()  # this entry now has its own file
+            await self._async_remove_legacy_storage_if_unused(legacy_store)
+
+    async def _async_remove_legacy_storage_if_unused(self, legacy_store: Store) -> None:
+        """Delete the shared legacy file once every entry has its own storage file."""
+        for entry in self.hass.config_entries.async_entries(self.config_entry.domain):
+            if not await Store(self.hass, STORAGE_VERSION, storage_key(entry.entry_id)).async_load():
+                return  # this entry has not migrated yet (e.g. not set up so far)
+        LOGGER.info("All entries use their own storage: removing the shared legacy file")
+        await legacy_store.async_remove()
 
     async def async_save_consumption_data(self) -> None:
         """Save consumption data to storage."""
