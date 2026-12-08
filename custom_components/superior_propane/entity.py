@@ -4,33 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import ATTRIBUTION, DOMAIN
 from .coordinator import SuperiorPropaneDataUpdateCoordinator
-
-
-class SuperiorPropaneAccountEntity(CoordinatorEntity[SuperiorPropaneDataUpdateCoordinator]):
-    """Base class for account-wide entities (e.g. prices from the order history)."""
-
-    _attr_attribution = ATTRIBUTION
-    _attr_has_entity_name = True
-
-    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, entry_id: str) -> None:
-        """Initialize an account entity, attached to one device per config entry."""
-        super().__init__(coordinator)
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"account_{entry_id}")},
-            name="Superior Propane",
-            manufacturer="Superior Propane",
-            model="mySuperior account",
-            entry_type=DeviceEntryType.SERVICE,
-        )
-
-    def _get_orders_value(self, key: str) -> float | None:
-        orders = (self.coordinator.data or {}).get("orders") or {}
-        return orders.get(key)
 
 
 class SuperiorPropaneEntity(CoordinatorEntity[SuperiorPropaneDataUpdateCoordinator]):

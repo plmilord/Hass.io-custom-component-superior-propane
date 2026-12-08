@@ -17,12 +17,11 @@ from homeassistant.const import (
 )
 
 from homeassistant.core import callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .const import CONF_INCLUDE_UNMONITORED, DOMAIN, LITERS_TO_CUBIC_METERS, LOGGER
-from .entity import SuperiorPropaneAccountEntity, SuperiorPropaneEntity
+from .entity import SuperiorPropaneEntity
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -35,16 +34,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
     coordinator = entry.runtime_data.coordinator
     include_unmonitored = entry.data.get(CONF_INCLUDE_UNMONITORED, False)
     known_tank_ids: set[str] = set()
-
-    # Average prices come from the account's order history: one pair per account,
-    # on an account device, instead of an identical pair on every tank.
-    _async_migrate_price_entities(hass, entry)
-    async_add_entities(
-        [
-            SuperiorPropaneAveragePriceLiterSensor(coordinator, entry.entry_id),
-            SuperiorPropaneAveragePriceCubicMeterSensor(coordinator, entry.entry_id),
-        ]
-    )
 
     @callback
     def _async_add_new_tanks() -> None:
@@ -82,6 +71,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
                     # Consumption sensors for energy dashboard
                     SuperiorPropaneConsumptionTotalSensor(coordinator, tank_data),
                     SuperiorPropaneConsumptionRateSensor(coordinator, tank_data),
+                    SuperiorPropaneAveragePriceLiterSensor(coordinator, tank_data),
+                    SuperiorPropaneAveragePriceCubicMeterSensor(coordinator, tank_data),
                     # Data quality sensor
                     SuperiorPropaneDataQualitySensor(coordinator, tank_data),
                 ]
@@ -97,56 +88,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
 
     # Tanks added to the account later are picked up without reloading the integration
     entry.async_on_unload(coordinator.async_add_listener(_async_add_new_tanks))
-
-
-PRICE_KEYS = ("average_price_liter", "average_price_m3")
-
-
-def _account_unique_id(entry_id: str, key: str) -> str:
-    return f"{DOMAIN}_{entry_id}_{key}"
-
-
-@callback
-def _async_migrate_price_entities(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry) -> None:
-    """Move the per-tank average price entities (up to v2.3) to the account.
-
-    The entity of the first tank keeps its entity_id (so an Energy Dashboard
-    price set on it keeps working) and gets the account unique_id; the identical
-    duplicates of the other tanks are removed.
-    """
-    ent_reg = er.async_get(hass)
-    tanks = (entry.runtime_data.coordinator.data or {}).get("tanks", [])
-    tank_order = [tank.get("tank_id") for tank in tanks if isinstance(tank, dict)]
-    registered = er.async_entries_for_config_entry(ent_reg, entry.entry_id)
-
-    for key in PRICE_KEYS:
-        new_unique_id = _account_unique_id(entry.entry_id, key)
-        old = [
-            reg_entry
-            for reg_entry in registered
-            if reg_entry.domain == "sensor"
-            and reg_entry.unique_id.endswith(f"_{key}")
-            and reg_entry.unique_id != new_unique_id
-        ]
-        if not old:
-            continue
-
-        if ent_reg.async_get_entity_id("sensor", DOMAIN, new_unique_id) is None:
-
-            def tank_rank(reg_entry: er.RegistryEntry) -> int:
-                for index, tank_id in enumerate(tank_order):
-                    if reg_entry.unique_id.endswith(f"_{tank_id}_{key}"):
-                        return index
-                return len(tank_order)
-
-            old.sort(key=tank_rank)
-            keep = old.pop(0)
-            LOGGER.info("Moving %s to the account (unique_id %s)", keep.entity_id, new_unique_id)
-            ent_reg.async_update_entity(keep.entity_id, new_unique_id=new_unique_id)
-
-        for reg_entry in old:
-            LOGGER.info("Removing duplicate per-tank price entity %s", reg_entry.entity_id)
-            ent_reg.async_remove(reg_entry.entity_id)
 
 
 class SuperiorPropaneLevelSensor(SuperiorPropaneEntity, SensorEntity):
@@ -405,45 +346,49 @@ class SuperiorPropaneDataQualitySensor(SuperiorPropaneEntity, SensorEntity):
         return "mdi:shield-outline"
 
 
-class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneAccountEntity, SensorEntity):
-    """Average price paid per liter over the account's order history (CAD).
+class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity):
+    """Average price per liter (for display)."""
 
-    Superior Propane bills in Canadian dollars, so the unit is CAD whatever
-    currency Home Assistant is set to.
-    """
-
-    _attr_translation_key = "average_price_liter"
-    _attr_native_unit_of_measurement = "CAD/L"
-    _attr_icon = "mdi:cash-multiple"
-    _attr_suggested_display_precision = 3
-
-    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, entry_id: str) -> None:
+    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
         """Initialize the sensor."""
-        super().__init__(coordinator, entry_id)
-        self._attr_unique_id = _account_unique_id(entry_id, "average_price_liter")
+        super().__init__(coordinator, tank_data)
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_liter"
+        self._attr_translation_key = "average_price_liter"
+        self._attr_native_unit_of_measurement = "CAD/L"
+        self._attr_state_class = None
+        self._attr_icon = "mdi:cash-multiple"
+        self._attr_suggested_display_precision = 3
 
     @property
     def native_value(self) -> float | None:
         """Return the average price per liter."""
-        price = self._get_orders_value("average_price_liter")
-        return round(price, 3) if price is not None else None
+        orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
+        if orders_data:
+            price = orders_data.get("average_price_liter")
+            if price is not None:
+                return round(price, 3)
+        return None
 
 
-class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneAccountEntity, SensorEntity):
-    """Average price paid per m³ (CAD), usable as the gas price in the Energy Dashboard."""
+class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneEntity, SensorEntity):
+    """Average price per cubic meter (for Energy Dashboard)."""
 
-    _attr_translation_key = "average_price_m3"
-    _attr_native_unit_of_measurement = "CAD/m³"
-    _attr_icon = "mdi:cash-multiple"
-    _attr_suggested_display_precision = 2
-
-    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, entry_id: str) -> None:
+    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
         """Initialize the sensor."""
-        super().__init__(coordinator, entry_id)
-        self._attr_unique_id = _account_unique_id(entry_id, "average_price_m3")
+        super().__init__(coordinator, tank_data)
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_m3"
+        self._attr_translation_key = "average_price_m3"
+        self._attr_native_unit_of_measurement = "CAD/m³"
+        self._attr_state_class = None
+        self._attr_icon = "mdi:cash-multiple"
+        self._attr_suggested_display_precision = 2
 
     @property
     def native_value(self) -> float | None:
         """Return the average price per cubic meter."""
-        price = self._get_orders_value("average_price_m3")
-        return round(price, 2) if price is not None else None
+        orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
+        if orders_data:
+            price = orders_data.get("average_price_m3")
+            if price is not None:
+                return round(price, 2)
+        return None
