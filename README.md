@@ -91,6 +91,10 @@ Copy the `custom_components/superior_propane` to your custom_components folder. 
 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=superior_propane)
 
+## Troubleshooting
+
+When reporting a problem, please attach the diagnostics file: **Settings > Devices & services > Superior Propane > ⋮ > Download diagnostics**. Your email, password, address, customer number and tank serial numbers are removed from it automatically.
+
 ## Task List
 
 ### To do
