@@ -68,5 +68,39 @@
                 }
             }
         }
+    },
+    "entity": {
+        "sensor": {
+            "level": {
+                "name": "Niveau"
+            },
+            "current_volume": {
+                "name": "Volume actuel"
+            },
+            "last_reading": {
+                "name": "Dernière lecture SMART"
+            },
+            "last_delivery": {
+                "name": "Dernière livraison"
+            },
+            "days_since_delivery": {
+                "name": "Jours depuis la livraison"
+            },
+            "consumption_total": {
+                "name": "Consommation totale"
+            },
+            "consumption_rate": {
+                "name": "Taux de consommation"
+            },
+            "data_quality": {
+                "name": "Qualité des données"
+            },
+            "average_price_liter": {
+                "name": "Prix moyen (L)"
+            },
+            "average_price_m3": {
+                "name": "Prix moyen (m³)"
+            }
+        }
     }
 }

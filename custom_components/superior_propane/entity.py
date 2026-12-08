@@ -15,12 +15,18 @@ class SuperiorPropaneEntity(CoordinatorEntity[SuperiorPropaneDataUpdateCoordinat
     """Base entity class for Superior Propane sensors."""
 
     _attr_attribution = ATTRIBUTION
+    # Entity names come from translations (entity.sensor.<translation_key>.name)
+    # and are prefixed with the tank (device) name, e.g. "Cottage Level".
+    _attr_has_entity_name = True
 
     def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
         """Initialize a Superior Propane entity."""
         super().__init__(coordinator)
         self._tank_id: str = tank_data["tank_id"]
-        self._tank_name: str = tank_data["tank_name"]
+        tank_name = tank_data.get("tank_name")
+        if not tank_name or tank_name == "Unknown":
+            tank_name = f"Propane tank {tank_data.get('tank_number', self._tank_id)}"
+        self._tank_name: str = tank_name
         self._tank_size: str = tank_data["tank_size"]
         self._tank_serial_number: str = tank_data["tank_serial_number"]
 

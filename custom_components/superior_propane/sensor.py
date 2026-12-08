@@ -97,7 +97,7 @@ class SuperiorPropaneLevelSensor(SuperiorPropaneEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_level"
-        self._attr_name = "Level"
+        self._attr_translation_key = "level"
         self._attr_native_unit_of_measurement = PERCENTAGE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:gauge"
@@ -126,7 +126,7 @@ class SuperiorPropaneVolumeSensor(SuperiorPropaneEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_current_volume"
-        self._attr_name = "Current Volume"
+        self._attr_translation_key = "current_volume"
         self._attr_native_unit_of_measurement = UnitOfVolume.LITERS
         self._attr_device_class = SensorDeviceClass.VOLUME
         self._attr_state_class = None
@@ -156,7 +156,7 @@ class SuperiorPropaneLastSmartTankUpdateSensor(SuperiorPropaneEntity, SensorEnti
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_last_reading"
-        self._attr_name = "Last SMART Tank Update"
+        self._attr_translation_key = "last_reading"
         self._attr_device_class = SensorDeviceClass.TIMESTAMP
         self._attr_icon = "mdi:calendar-clock"
 
@@ -192,7 +192,7 @@ class SuperiorPropaneLastDeliverySensor(SuperiorPropaneEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_last_delivery"
-        self._attr_name = "Last Delivery"
+        self._attr_translation_key = "last_delivery"
         self._attr_device_class = SensorDeviceClass.DATE
         self._attr_icon = "mdi:truck-delivery"
 
@@ -216,7 +216,7 @@ class SuperiorPropaneDaysSinceDeliverySensor(SuperiorPropaneEntity, SensorEntity
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_days_since_delivery"
-        self._attr_name = "Days Since Delivery"
+        self._attr_translation_key = "days_since_delivery"
         self._attr_native_unit_of_measurement = UnitOfTime.DAYS
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:calendar-today"
@@ -245,7 +245,7 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_consumption_total"
-        self._attr_name = "Total Consumption"
+        self._attr_translation_key = "consumption_total"
         self._attr_native_unit_of_measurement = "m³"
         self._attr_device_class = SensorDeviceClass.GAS
         self._attr_state_class = SensorStateClass.TOTAL_INCREASING
@@ -273,7 +273,7 @@ class SuperiorPropaneConsumptionRateSensor(SuperiorPropaneEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_consumption_rate"
-        self._attr_name = "Consumption Rate"
+        self._attr_translation_key = "consumption_rate"
         self._attr_native_unit_of_measurement = "L/h"
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:speedometer"
@@ -297,7 +297,7 @@ class SuperiorPropaneDataQualitySensor(SuperiorPropaneEntity, SensorEntity):
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_data_quality"
-        self._attr_name = "Data Quality"
+        self._attr_translation_key = "data_quality"
         self._attr_state_class = None
         self._attr_icon = "mdi:shield-check"
 
@@ -353,7 +353,7 @@ class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_liter"
-        self._attr_name = "Average Price (L)"
+        self._attr_translation_key = "average_price_liter"
         self._attr_native_unit_of_measurement = "CAD/L"
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
@@ -377,7 +377,7 @@ class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneEntity, SensorE
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_m3"
-        self._attr_name = "Average Price (m³)"
+        self._attr_translation_key = "average_price_m3"
         self._attr_native_unit_of_measurement = "CAD/m³"
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
