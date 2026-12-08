@@ -19,6 +19,7 @@ TANK_DATA_URL = "https://mysuperior.superiorpropane.com/myaccount/readTanks"
 DEFAULT_UPDATE_INTERVAL = 7200
 
 # Configuration options
+CONF_ADAPTIVE_POLLING = "adaptive_polling"
 CONF_ADAPTIVE_THRESHOLDS = "adaptive_thresholds"
 CONF_INCLUDE_UNMONITORED = "include_unmonitored_tanks"
 CONF_MAX_THRESHOLD = "max_consumption_threshold"

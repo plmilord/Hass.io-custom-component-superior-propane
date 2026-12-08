@@ -8,13 +8,15 @@
                     "username": "Adresse e-mail",
                     "password": "Mot de passe",
                     "update_interval": "Intervalle de mise à jour (secondes)",
+                    "adaptive_polling": "Interrogation adaptative",
                     "include_unmonitored_tanks": "Inclure les réservoirs non supervisés",
                     "adaptive_thresholds": "Utiliser des seuils de consommation dynamiques",
                     "min_consumption_threshold": "Consommation minimale (litres par lecture)",
                     "max_consumption_threshold": "Consommation maximale (litres par lecture)"
                 },
                 "data_description": {
-                    "update_interval": "Fréquence de vérification des nouvelles lectures du réservoir (minimum 5 minutes).",
+                    "update_interval": "Avec l’interrogation adaptative, fréquence de vérification lorsqu’une nouvelle lecture est attendue (minimum 5 minutes). Sinon, intervalle fixe d’interrogation.",
+                    "adaptive_polling": "Apprend à quel moment les nouvelles lectures du réservoir SMART apparaissent et ne consulte le portail qu’autour de ce moment. Réduit fortement les connexions à Superior Propane.",
                     "include_unmonitored_tanks": "Permet d'ajouter tous les réservoirs présents à votre compte (supervisés et non supervisés).",
                     "adaptive_thresholds": "Ajuste automatiquement les seuils de consommation en fonction de la taille du réservoir. Recommandé pour la plupart des utilisateurs.",
                     "min_consumption_threshold": "Utilisé uniquement lorsque les seuils dynamiques sont désactivés. Une consommation inférieure à cette valeur sera enregistrée mais journalisée.",
@@ -50,13 +52,15 @@
                 "description": "Ajustez les paramètres de votre intégration Superior Propane.",
                 "data": {
                     "update_interval": "Intervalle de mise à jour (secondes)",
+                    "adaptive_polling": "Interrogation adaptative",
                     "include_unmonitored_tanks": "Inclure les réservoirs non supervisés",
                     "adaptive_thresholds": "Utiliser des seuils de consommation dynamiques",
                     "min_consumption_threshold": "Consommation minimale (litres par lecture)",
                     "max_consumption_threshold": "Consommation maximale (litres par lecture)"
                 },
                 "data_description": {
-                    "update_interval": "Fréquence de vérification des nouvelles lectures du réservoir (minimum 5 minutes).",
+                    "update_interval": "Avec l’interrogation adaptative, fréquence de vérification lorsqu’une nouvelle lecture est attendue (minimum 5 minutes). Sinon, intervalle fixe d’interrogation.",
+                    "adaptive_polling": "Apprend à quel moment les nouvelles lectures du réservoir SMART apparaissent et ne consulte le portail qu’autour de ce moment. Réduit fortement les connexions à Superior Propane.",
                     "include_unmonitored_tanks": "Permet d'ajouter tous les réservoirs présents à votre compte (supervisés et non supervisés).",
                     "adaptive_thresholds": "Ajuste automatiquement les seuils de consommation en fonction de la taille du réservoir. Recommandé pour la plupart des utilisateurs.",
                     "min_consumption_threshold": "Utilisé uniquement lorsque les seuils dynamiques sont désactivés. Une consommation inférieure à cette valeur sera enregistrée mais journalisée.",

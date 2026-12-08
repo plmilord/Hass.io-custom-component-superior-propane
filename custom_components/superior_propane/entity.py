@@ -49,4 +49,6 @@ class SuperiorPropaneEntity(CoordinatorEntity[SuperiorPropaneDataUpdateCoordinat
             attrs["last_update"] = self.coordinator.last_successful_update_time.isoformat() if self.coordinator.last_successful_update_time else "Unknown"
         else:
             attrs["last_update"] = "Using stale data due to temporary API issue"
+        next_update = self.coordinator.next_update_time
+        attrs["next_update"] = next_update.isoformat() if next_update else "Unknown"
         return attrs

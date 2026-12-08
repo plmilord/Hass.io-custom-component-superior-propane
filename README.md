@@ -69,7 +69,8 @@ For each propane tank on your Superior Propane account, the integration provides
 
 These can be set when adding the integration and changed later under **Configure**:
 
-- **Update interval** (seconds, default 7200) - How often the mySuperior portal is checked
+- **Adaptive polling** (default on) - Learns when new SMART tank readings usually appear on the portal and only checks around that time. With a daily reading, this cuts connections from about 12 to about 5 per day. A reading that appears outside the expected window (rare) is picked up at the next scheduled check
+- **Update interval** (seconds, default 7200) - With adaptive polling, how often the portal is checked while a new reading is expected; otherwise the fixed polling interval. Each sensor shows the next check in its `next_update` attribute
 - **Include unmonitored tanks** - Also add tanks that are not on a delivery plan
 - **Use dynamic consumption thresholds** (recommended) - Thresholds scale with tank size and the time between readings
 - **Minimum / maximum consumption** (liters) - Fixed thresholds, only used when dynamic thresholds are disabled. Readings outside them are still recorded; high ones are flagged as anomalies
@@ -95,11 +96,11 @@ Copy the `custom_components/superior_propane` to your custom_components folder. 
 ### To do
 
 - [ ] Ability to configure this custom component via entries in the configuration.yaml file
-- [ ] Adjust refresh rates based on reading frequency
 - [ ] Add delivery switch when 'adds_delivery_date' is not declared
 
 ### Completed
 
+- [x] Adjust refresh rates based on reading frequency (adaptive polling)
 - [x] Convert gas consumption units from m³ to liters of liquid
 - [x] Option to allow the addition of all tanks present on your account (supervised and unsupervised)
 - [x] Validated proper operation when there is more than one tank in the customer account
