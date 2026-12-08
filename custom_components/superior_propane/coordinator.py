@@ -34,7 +34,14 @@ from .const import (
 )
 
 STORAGE_VERSION = 1
-STORAGE_KEY = "superior_propane_consumption"
+# Up to v2.1 every config entry shared this single file, so two accounts
+# overwrote each other's totals. It is now only read once to migrate data.
+LEGACY_STORAGE_KEY = "superior_propane_consumption"
+
+
+def storage_key(entry_id: str) -> str:
+    """Return the storage key of one config entry."""
+    return f"{LEGACY_STORAGE_KEY}_{entry_id}"
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -66,7 +73,7 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         self._consumption_totals: dict[str, float] = {}
         self._consumption_rates: dict[str, float] = {}  # m³/h, per tank
         self._last_change: dict[str, dict[str, Any]] = {}  # {"volume", "time"} of the last volume change
-        self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._store = Store(hass, STORAGE_VERSION, storage_key(config_entry.entry_id))
         self._data_quality_flags: dict[str, str] = {}
         self._use_dynamic_thresholds = config_entry.data.get("adaptive_thresholds", True)
         self._min_threshold_override = config_entry.data.get("min_consumption_threshold")
@@ -76,6 +83,13 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_load_consumption_data(self) -> None:
         """Load consumption data from storage."""
         stored_data = await self._store.async_load()
+        if not stored_data:
+            # First start since per-entry storage: migrate from the shared legacy file.
+            # Values are keyed by tank id, so each entry only ever uses its own tanks.
+            # The legacy file is kept, as other entries may still need to migrate.
+            stored_data = await Store(self.hass, STORAGE_VERSION, LEGACY_STORAGE_KEY).async_load()
+            if stored_data:
+                LOGGER.info("Migrating consumption data from shared storage to this entry's storage")
         if stored_data:
             self._consumption_totals = stored_data.get("consumption_totals", {})
             self._previous_readings = stored_data.get("previous_readings", {})

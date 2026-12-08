@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_loaded_integration
 
 from .api import SuperiorPropaneApiClient
-from .coordinator import SuperiorPropaneDataUpdateCoordinator
+from .coordinator import STORAGE_VERSION, SuperiorPropaneDataUpdateCoordinator, storage_key
 from .data import SuperiorPropaneData
 
 if TYPE_CHECKING:
@@ -56,3 +57,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
 async def async_unload_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry) -> None:
+    """Delete this entry's consumption storage when the integration entry is removed."""
+    await Store(hass, STORAGE_VERSION, storage_key(entry.entry_id)).async_remove()
