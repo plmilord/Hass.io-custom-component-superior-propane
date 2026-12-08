@@ -25,6 +25,9 @@ from .const import (
 # HTTP Status Codes
 HTTP_OK = 200
 REQUEST_TIMEOUT = 60  # seconds per HTTP request
+# The portal expects a regular browser. Keep this close to the current stable
+# Chrome (https://chromiumdash.appspot.com/releases) so requests do not look stale.
+BROWSER_MAJOR_VERSION = "159"
 
 
 class SuperiorPropaneApiClientAuthenticationError(Exception):
@@ -87,7 +90,7 @@ class SuperiorPropaneApiClient:
             "cache-control": "no-cache",
             "pragma": "no-cache",
             "origin": "https://mysuperior.superiorpropane.com",
-            "sec-ch-ua": '"Chromium";v="129", "Not=A?Brand";v="8", "Google Chrome";v="129"',
+            "sec-ch-ua": f'"Chromium";v="{BROWSER_MAJOR_VERSION}", "Not=A?Brand";v="24", "Google Chrome";v="{BROWSER_MAJOR_VERSION}"',
             "sec-ch-ua-mobile": "?0",
             "sec-ch-ua-platform": '"Windows"',
             "sec-fetch-dest": "document",
@@ -98,7 +101,7 @@ class SuperiorPropaneApiClient:
             "user-agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                 "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/129.0.0.0 Safari/537.36"
+                f"Chrome/{BROWSER_MAJOR_VERSION}.0.0.0 Safari/537.36"
             ),
         }
 

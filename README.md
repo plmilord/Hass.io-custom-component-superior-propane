@@ -52,8 +52,8 @@ For each propane tank on your Superior Propane account, the integration provides
 ### Energy Dashboard Integration
 - **Total Consumption** (m³) - Cumulative gas consumption with the "total_increasing" state class
 - **Consumption Rate** (L/h) - Average consumption rate between the last two SMART tank readings
-- **Average Price (L)** (CAD/L) - Average price paid per liter for propane deliveries on your account
-- **Average Price (m³)** (CAD/m³) - Same average price per m³, to use as the gas price in the Energy Dashboard
+- **Average Price (L)** (CAD/L) - Average price paid per liter for propane deliveries on your account (one per account, on the "Superior Propane" account device)
+- **Average Price (m³)** (CAD/m³) - Same average price per m³, to use as the gas price in the Energy Dashboard (one per account)
 
 ### Diagnostics
 - **Data Quality** - Consistency check of the reported level and volume (`Good`, `inconsistent_values`, `invalid_level`, `invalid_tank_size`), with refill and consumption anomaly attributes
