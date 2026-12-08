@@ -136,6 +136,32 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         # The earliest tank decides; without any history, poll at the configured interval
         return min(delays) if delays else self._normal_interval
 
+    def diagnostics(self) -> dict[str, Any]:
+        """Return internal state for the diagnostics download (no credentials)."""
+
+        def iso(value: datetime | None) -> str | None:
+            return value.isoformat() if value else None
+
+        return {
+            "update_interval": str(self.update_interval),
+            "normal_interval": str(self._normal_interval),
+            "adaptive_polling": self._adaptive_polling,
+            "last_update_success": self.last_update_success,
+            "last_successful_update_time": iso(self.last_successful_update_time),
+            "next_update_time": iso(self.next_update_time),
+            "last_poll": iso(self._last_poll),
+            "reading_detections": self._reading_detections,
+            "last_reading_values": self._last_reading_values,
+            "consumption_totals": self._consumption_totals,
+            "consumption_rates": self._consumption_rates,
+            "previous_readings": self._previous_readings,
+            "last_change": self._last_change,
+            "data_quality_flags": self._data_quality_flags,
+            "dynamic_thresholds": self._use_dynamic_thresholds,
+            "min_threshold": self._min_threshold_override,
+            "max_threshold": self._max_threshold_override,
+        }
+
     async def async_load_consumption_data(self) -> None:
         """Load consumption data from storage."""
         stored_data = await self._store.async_load()
