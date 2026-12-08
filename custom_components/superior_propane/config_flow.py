@@ -166,7 +166,7 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         client = SuperiorPropaneApiClient(
             username=username,
             password=password,
-            session_factory=lambda: async_create_clientsession(self.hass),
+            session_factory=lambda: async_create_clientsession(self.hass, auto_cleanup=False),
             # Fail fast: the default polling retries could keep the form spinning for minutes
             max_retries=2,
             retry_delay=0,

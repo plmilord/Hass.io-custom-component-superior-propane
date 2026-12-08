@@ -61,6 +61,10 @@ class SuperiorPropaneApiClient:
         and may recreate the session, so it must never be Home Assistant's shared
         session. Pass a factory that returns a dedicated session.
 
+        Sessions from the factory (Home Assistant's async_create_clientsession)
+        share HA's connection pool and must be released with detach(), never
+        close(). Without a factory the client creates and closes its own session.
+
         The retry settings default to the patient values used for background
         polling; the config flow passes smaller ones so the form answers quickly.
         """
@@ -73,6 +77,7 @@ class SuperiorPropaneApiClient:
         self._auth_in_progress = False
         self._session_corrupted = False
 
+        self._owns_connector = session_factory is None
         self._session_factory = session_factory or aiohttp.ClientSession
         self._session = self._session_factory()
 
@@ -118,8 +123,17 @@ class SuperiorPropaneApiClient:
         return len(tanks_data) > 0
 
     async def async_close(self) -> None:
-        """Close the client's own HTTP session."""
-        await self._session.close()
+        """Release the client's HTTP session."""
+        await self._release_session()
+
+    async def _release_session(self) -> None:
+        """Release the current session without touching a shared connection pool."""
+        if self._owns_connector:
+            await self._session.close()
+        else:
+            # Home Assistant sessions share HA's connector: close() is blocked
+            # (and warns); detach() drops this session without closing the pool.
+            self._session.detach()
 
     async def _authenticate(self) -> None:
         if self._auth_in_progress:
@@ -193,7 +207,7 @@ class SuperiorPropaneApiClient:
         """Recreate the session if it is suspected of being corrupted."""
         if self._session_corrupted:
             LOGGER.debug("Destroying corrupted aiohttp session and creating a new one")
-            await self._session.close()
+            await self._release_session()
             self._session = self._session_factory()
             self._session_corrupted = False
             self._authenticated = False
