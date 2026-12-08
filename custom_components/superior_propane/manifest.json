@@ -3,7 +3,6 @@
     "name": "Superior Propane",
     "codeowners": ["@plmilord"],
     "config_flow": true,
-    "dependencies": ["http"],
     "documentation": "https://github.com/plmilord/Hass.io-custom-component-superior-propane",
     "iot_class": "cloud_polling",
     "issue_tracker": "https://github.com/plmilord/Hass.io-custom-component-superior-propane/issues",

@@ -9,7 +9,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
-import async_timeout
 from bs4 import BeautifulSoup
 
 from .const import (
@@ -25,6 +24,7 @@ from .const import (
 
 # HTTP Status Codes
 HTTP_OK = 200
+REQUEST_TIMEOUT = 60  # seconds per HTTP request
 
 
 class SuperiorPropaneApiClientAuthenticationError(Exception):
@@ -131,16 +131,13 @@ class SuperiorPropaneApiClient:
             LOGGER.debug("Starting authentication sequence")
 
             # Load the login page to initialize cookies if needed
-            async with async_timeout.timeout(60):
-                response = await self._session.get(LOGIN_PAGE_URL, headers=self._headers, allow_redirects=True)
+            status, url, _ = await self._fetch("GET", LOGIN_PAGE_URL, headers=self._headers, allow_redirects=True)
 
-                if "maintenance" in str(response.url):
-                    raise SuperiorPropaneApiClientCommunicationError("Site under scheduled maintenance")
+            if "maintenance" in url:
+                raise SuperiorPropaneApiClientCommunicationError("Site under scheduled maintenance")
 
-                if response.status != HTTP_OK:
-                    raise SuperiorPropaneApiClientCommunicationError(f"Login page returned {response.status}")
-
-                await response.text()
+            if status != HTTP_OK:
+                raise SuperiorPropaneApiClientCommunicationError(f"Login page returned {status}")
 
             csrf_token = await self._get_csrf_token()
 
@@ -174,16 +171,15 @@ class SuperiorPropaneApiClient:
     async def _ensure_authenticated(self) -> None:
         if self._authenticated:
             try:
-                async with async_timeout.timeout(60):
-                    response = await self._session.get(DASHBOARD_URL, headers=self._headers, allow_redirects=True)
+                status, url, _ = await self._fetch("GET", DASHBOARD_URL, headers=self._headers, allow_redirects=True)
 
-                    if "individualLogin" in str(response.url):
-                        LOGGER.debug("Redirected to login, forcing re-authentication")
-                        self._authenticated = False
+                if "individualLogin" in url:
+                    LOGGER.debug("Redirected to login, forcing re-authentication")
+                    self._authenticated = False
 
-                    if response.status != HTTP_OK:
-                        LOGGER.debug("HTTP request failed, forcing re-authentication")
-                        self._authenticated = False
+                if status != HTTP_OK:
+                    LOGGER.debug("HTTP request failed, forcing re-authentication")
+                    self._authenticated = False
 
             except Exception as e:
                 LOGGER.warning("Error validating session: %s", e)
@@ -202,6 +198,16 @@ class SuperiorPropaneApiClient:
             self._session_corrupted = False
             self._authenticated = False
 
+    async def _fetch(self, method: str, url: str, **kwargs: Any) -> tuple[int, str, str]:
+        """Send a request and return (status, final URL, body).
+
+        The body is always read inside the response context, so the connection is
+        released back to the pool on every path (including early returns/raises).
+        """
+        async with asyncio.timeout(REQUEST_TIMEOUT):
+            async with self._session.request(method, url, **kwargs) as response:
+                return response.status, str(response.url), await response.text()
+
     async def _get_csrf_token(self) -> str:
         """Get CSRF token from cookies ('csrf_cookie_name')."""
         csrf_token = None
@@ -211,21 +217,20 @@ class SuperiorPropaneApiClient:
                 break
 
         if csrf_token:
-            LOGGER.debug("Found CSRF token in cookie: %s", csrf_token)
+            LOGGER.debug("Found CSRF token in cookie")
             return csrf_token
 
         # If not found, fetch login page to set the cookie
         LOGGER.debug("CSRF cookie not found - fetching login page to initialize")
         for attempt in range(1, self._max_retries + 1):
             try:
-                async with async_timeout.timeout(60):
-                    response = await self._session.get(LOGIN_PAGE_URL, headers=self._headers)
-                    if response.status != HTTP_OK:
-                        raise SuperiorPropaneApiClientCommunicationError(f"Failed to get login page: {response.status}")
+                status, _, _ = await self._fetch("GET", LOGIN_PAGE_URL, headers=self._headers)
+                if status != HTTP_OK:
+                    raise SuperiorPropaneApiClientCommunicationError(f"Failed to get login page: {status}")
 
                 for cookie in self._session.cookie_jar:
                     if cookie.key == "csrf_cookie_name":
-                        LOGGER.debug("CSRF token obtained after page load: %s", cookie.value)
+                        LOGGER.debug("CSRF token obtained after page load")
                         return cookie.value
 
                 LOGGER.warning("CSRF token still not found after fetching page (attempt %d)", attempt)
@@ -260,36 +265,33 @@ class SuperiorPropaneApiClient:
                     "x-requested-with": "XMLHttpRequest",
                 })
 
-                async with async_timeout.timeout(60):
-                    response = await self._session.post(ORDERS_URL, headers=api_headers, data=payload)
+                status, _, data_html = await self._fetch("POST", ORDERS_URL, headers=api_headers, data=payload)
 
-                    if response.status != HTTP_OK:
-                        raise SuperiorPropaneApiClientCommunicationError(f"Failed to get orders: {response.status}")
+                if status != HTTP_OK:
+                    raise SuperiorPropaneApiClientCommunicationError(f"Failed to get orders: {status}")
+                #LOGGER.debug("Orders response (first 2000 chars): %s", data_html[:2000])
 
-                    data_html = await response.text()
-                    #LOGGER.debug("Orders response (first 2000 chars): %s", data_html[:2000])
+                soup = BeautifulSoup(data_html, 'html.parser')
+                rows = soup.find_all('div', class_='orders__row cf')
 
-                    soup = BeautifulSoup(data_html, 'html.parser')
-                    rows = soup.find_all('div', class_='orders__row cf')
+                for row in rows:
+                    cols = row.find_all('div')
+                    if len(cols) == 5:
+                        product = cols[2].text.strip().upper()
+                        if "PROPANE" in product:
+                            try:
+                                amount_str = cols[3].text.strip().split()[0].replace(',', '')
+                                price_str = cols[4].text.strip().lstrip('$').replace(',', '')
+                                litres = int(float(amount_str))
+                                cost = round(float(price_str), 2)
+                                orders_totals['total_litres'] += litres
+                                orders_totals['total_cost'] = round(orders_totals['total_cost'] + cost, 2)
+                                #LOGGER.debug("Processed order: %d litres, %.2f $", litres, cost)
+                            except ValueError as e:
+                                LOGGER.warning("Invalid order data: %s | Error: %s", row.text.strip(), e)
 
-                    for row in rows:
-                        cols = row.find_all('div')
-                        if len(cols) == 5:
-                            product = cols[2].text.strip().upper()
-                            if "PROPANE" in product:
-                                try:
-                                    amount_str = cols[3].text.strip().split()[0].replace(',', '')
-                                    price_str = cols[4].text.strip().lstrip('$').replace(',', '')
-                                    litres = int(float(amount_str))
-                                    cost = round(float(price_str), 2)
-                                    orders_totals['total_litres'] += litres
-                                    orders_totals['total_cost'] = round(orders_totals['total_cost'] + cost, 2)
-                                    #LOGGER.debug("Processed order: %d litres, %.2f $", litres, cost)
-                                except ValueError as e:
-                                    LOGGER.warning("Invalid order data: %s | Error: %s", row.text.strip(), e)
-
-                    LOGGER.debug("Final totals: %d litres, %.2f $", orders_totals['total_litres'], orders_totals['total_cost'])
-                    return orders_totals  # Success
+                LOGGER.debug("Final totals: %d litres, %.2f $", orders_totals['total_litres'], orders_totals['total_cost'])
+                return orders_totals  # Success
 
             except (asyncio.TimeoutError, SuperiorPropaneApiClientCommunicationError) as e:
                 LOGGER.debug("Error getting orders (attempt %d): %s", attempt, e)
@@ -330,48 +332,45 @@ class SuperiorPropaneApiClient:
                         "x-requested-with": "XMLHttpRequest",
                     })
 
-                    async with async_timeout.timeout(60):
-                        response = await self._session.post(TANK_DATA_URL, headers=api_headers, data=payload)
+                    status, _, data_html = await self._fetch("POST", TANK_DATA_URL, headers=api_headers, data=payload)
 
-                        if response.status != HTTP_OK:
-                            raise SuperiorPropaneApiClientCommunicationError(f"Failed to get tank data: {response.status}")
+                    if status != HTTP_OK:
+                        raise SuperiorPropaneApiClientCommunicationError(f"Failed to get tank data: {status}")
+                    #LOGGER.debug("Tank API raw response (first 500 chars): %s", data_html[:500])
 
-                        data_html = await response.text()
-                        #LOGGER.debug("Tank API raw response (first 500 chars): %s", data_html[:500])
+                    response_json = json.loads(data_html)
+                    tank_list = json.loads(response_json.get("data", "[]"))
+                    #LOGGER.debug("Tank API data: %s", json.dumps(tank_list, indent=2)[:5000])
 
-                        response_json = json.loads(data_html)
-                        tank_list = json.loads(response_json.get("data", "[]"))
-                        #LOGGER.debug("Tank API data: %s", json.dumps(tank_list, indent=2)[:5000])
-
-                        if not response_json.get("status"):
-                            if tanks_data and not tank_list:
-                                LOGGER.debug("API returned status=false with empty tank list - assuming all tanks retrieved")
-                                finished = True
-                                break
-                            raise SuperiorPropaneApiClientError(f"Tank API error: {response_json.get('message', 'Unknown')}")
-
-                        if not tank_list:
-                            LOGGER.debug("Empty tank list received - all tanks retrieved")
+                    if not response_json.get("status"):
+                        if tanks_data and not tank_list:
+                            LOGGER.debug("API returned status=false with empty tank list - assuming all tanks retrieved")
                             finished = True
                             break
+                        raise SuperiorPropaneApiClientError(f"Tank API error: {response_json.get('message', 'Unknown')}")
 
-                        tanks_in_batch = 0
-                        for idx, tank in enumerate(tank_list, offset + 1):
-                            tank_data = self._parse_tank_json(tank, idx)
-                            if tank_data:
-                                tanks_data.append(tank_data)
-                                tanks_in_batch += 1
-
-                        #LOGGER.debug("Retrieved %d tanks in this batch (total: %d)", tanks_in_batch, len(tanks_data))
-
-                        finished = response_json.get("finished", True)
-                        
-                        if tanks_in_batch < limit:
-                            #LOGGER.debug("Received fewer tanks than limit (%d < %d) - assuming all tanks retrieved", tanks_in_batch, limit)
-                            finished = True
-                        
-                        offset += limit
+                    if not tank_list:
+                        LOGGER.debug("Empty tank list received - all tanks retrieved")
+                        finished = True
                         break
+
+                    tanks_in_batch = 0
+                    for idx, tank in enumerate(tank_list, offset + 1):
+                        tank_data = self._parse_tank_json(tank, idx)
+                        if tank_data:
+                            tanks_data.append(tank_data)
+                            tanks_in_batch += 1
+
+                    #LOGGER.debug("Retrieved %d tanks in this batch (total: %d)", tanks_in_batch, len(tanks_data))
+
+                    finished = response_json.get("finished", True)
+                    
+                    if tanks_in_batch < limit:
+                        #LOGGER.debug("Received fewer tanks than limit (%d < %d) - assuming all tanks retrieved", tanks_in_batch, limit)
+                        finished = True
+                    
+                    offset += limit
+                    break
 
                 except json.JSONDecodeError as json_error:
                     LOGGER.debug("JSON parse error (attempt %d): %s. Raw: %s", attempt, json_error, data_html[:200].replace("\n", " ").strip())
@@ -416,17 +415,16 @@ class SuperiorPropaneApiClient:
 
         for attempt in range(1, self._max_retries + 1):
             try:
-                async with async_timeout.timeout(60):
-                    response = await self._session.post(LOGIN_URL, headers=login_headers, data=payload, allow_redirects=True)
+                _, url, data_html = await self._fetch(
+                    "POST", LOGIN_URL, headers=login_headers, data=payload, allow_redirects=True
+                )
 
-                if "dashboard" in str(response.url):
+                if "dashboard" in url:
                     LOGGER.debug("Login successful - redirected to dashboard")
                     return
 
-                if "individualLogin" in str(response.url):
+                if "individualLogin" in url:
                     raise SuperiorPropaneApiClientInvalidCredentialsError("Login failed - redirected to login")
-
-                data_html = await response.text()
 
                 raise SuperiorPropaneApiClientError(f"Unexpected login response: {data_html[:200]}")
 
