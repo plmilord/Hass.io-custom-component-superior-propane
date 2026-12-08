@@ -8,13 +8,15 @@
                     "username": "Email address",
                     "password": "Password",
                     "update_interval": "Update interval (seconds)",
+                    "adaptive_polling": "Adaptive polling",
                     "include_unmonitored_tanks": "Include unmonitored tanks",
                     "adaptive_thresholds": "Use dynamic consumption thresholds",
                     "min_consumption_threshold": "Minimum consumption (liters per reading)",
                     "max_consumption_threshold": "Maximum consumption (liters per reading)"
                 },
                 "data_description": {
-                    "update_interval": "How often to check for new tank readings (minimum 5 minutes).",
+                    "update_interval": "With adaptive polling, how often to check while a new reading is expected (minimum 5 minutes). Otherwise, the fixed polling interval.",
+                    "adaptive_polling": "Learn when new SMART tank readings usually appear and only check the portal around that time. Greatly reduces connections to Superior Propane.",
                     "include_unmonitored_tanks": "Allows you to add all the tanks present on your account (supervised and unsupervised).",
                     "adaptive_thresholds": "Automatically adjust consumption thresholds based on tank size. Recommended for most users.",
                     "min_consumption_threshold": "Only used when dynamic thresholds are disabled. Consumption below this will be logged but still recorded.",
@@ -50,13 +52,15 @@
                 "description": "Adjust settings for your Superior Propane integration.",
                 "data": {
                     "update_interval": "Update interval (seconds)",
+                    "adaptive_polling": "Adaptive polling",
                     "include_unmonitored_tanks": "Include unmonitored tanks",
                     "adaptive_thresholds": "Use dynamic consumption thresholds",
                     "min_consumption_threshold": "Minimum consumption (liters per reading)",
                     "max_consumption_threshold": "Maximum consumption (liters per reading)"
                 },
                 "data_description": {
-                    "update_interval": "How often to check for new tank readings (minimum 5 minutes).",
+                    "update_interval": "With adaptive polling, how often to check while a new reading is expected (minimum 5 minutes). Otherwise, the fixed polling interval.",
+                    "adaptive_polling": "Learn when new SMART tank readings usually appear and only check the portal around that time. Greatly reduces connections to Superior Propane.",
                     "include_unmonitored_tanks": "Allows you to add all the tanks present on your account (supervised and unsupervised).",
                     "adaptive_thresholds": "Automatically adjust consumption thresholds based on tank size. Recommended for most users.",
                     "min_consumption_threshold": "Only used when dynamic thresholds are disabled. Consumption below this will be logged but still recorded.",

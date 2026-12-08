@@ -19,6 +19,7 @@ from .api import (
 from .const import (
     ABSOLUTE_MAX_CONSUMPTION,
     ABSOLUTE_MIN_CONSUMPTION,
+    CONF_ADAPTIVE_POLLING,
     DATA_VALIDATION_TOLERANCE,
     DEFAULT_MAX_CONSUMPTION_LITERS,
     DEFAULT_MIN_CONSUMPTION_LITERS,
@@ -32,6 +33,7 @@ from .const import (
     TANK_SIZE_MAX,
     TANK_SIZE_MIN,
 )
+from .polling import MAX_DETECTIONS, expected_interval, next_poll_delay
 
 STORAGE_VERSION = 1
 # Up to v2.1 every config entry shared this single file, so two accounts
@@ -79,6 +81,60 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         self._min_threshold_override = config_entry.data.get("min_consumption_threshold")
         self._max_threshold_override = config_entry.data.get("max_consumption_threshold")
         self.last_successful_update_time: datetime | None = None
+        # Adaptive polling (see polling.py)
+        self._adaptive_polling = config_entry.data.get(CONF_ADAPTIVE_POLLING, True)
+        self._reading_detections: dict[str, list[str]] = {}  # per tank: ISO times new readings appeared
+        self._last_reading_values: dict[str, str] = {}  # per tank: last seen "last_reading" value
+        self._last_poll: datetime | None = None  # last successful poll (persisted)
+        self._last_attempt: datetime | None = None  # start of the last update attempt
+
+    @property
+    def next_update_time(self) -> datetime | None:
+        """Approximate time of the next scheduled poll (success, retry or maintenance)."""
+        if self._last_attempt is None or self.update_interval is None:
+            return None
+        return self._last_attempt + self.update_interval
+
+    def _track_new_readings(self, tanks_data: list[dict[str, Any]], now: datetime) -> None:
+        """Record when each tank's SMART reading changed since the previous poll.
+
+        The new reading appeared sometime after the previous poll, which still saw
+        the old one. That previous poll time is recorded: it is the earliest possible
+        appearance, so the next polling window never opens too late.
+        """
+        appeared_after = self._last_poll or now
+        for tank in tanks_data:
+            tank_id = tank.get("tank_id")
+            value = tank.get("last_reading")
+            if not tank_id or value in (None, "Unknown"):
+                continue
+            value = str(value)
+            known = self._last_reading_values.get(tank_id)
+            if known is not None and value != known:
+                history = self._reading_detections.setdefault(tank_id, [])
+                history.append(appeared_after.isoformat())
+                del history[:-MAX_DETECTIONS]
+                LOGGER.debug("Tank %s has a new SMART reading (%s)", tank_id, value)
+            self._last_reading_values[tank_id] = value
+        self._last_poll = now
+
+    def _next_poll_interval(self, now: datetime) -> timedelta:
+        """Return the delay until the next poll after a successful update."""
+        if not self._adaptive_polling:
+            return self._normal_interval
+
+        delays = []
+        for history in self._reading_detections.values():
+            try:
+                detections = [datetime.fromisoformat(t) for t in history]
+            except (TypeError, ValueError):
+                continue
+            if expected_interval(detections) is None:
+                continue  # not enough history for this tank yet
+            delays.append(next_poll_delay(now, detections, self._normal_interval))
+
+        # The earliest tank decides; without any history, poll at the configured interval
+        return min(delays) if delays else self._normal_interval
 
     async def async_load_consumption_data(self) -> None:
         """Load consumption data from storage."""
@@ -95,6 +151,13 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             self._previous_readings = stored_data.get("previous_readings", {})
             self._consumption_rates = stored_data.get("consumption_rates", {})
             self._last_change = stored_data.get("last_change", {})
+            self._reading_detections = stored_data.get("reading_detections", {})
+            self._last_reading_values = stored_data.get("last_reading_values", {})
+            try:
+                last_poll = stored_data.get("last_poll")
+                self._last_poll = datetime.fromisoformat(last_poll) if last_poll else None
+            except (TypeError, ValueError):
+                self._last_poll = None
             LOGGER.debug("Loaded consumption data: %s", self._consumption_totals)
 
     async def async_save_consumption_data(self) -> None:
@@ -105,6 +168,9 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             "previous_readings": self._previous_readings,
             "consumption_rates": self._consumption_rates,
             "last_change": self._last_change,
+            "reading_detections": self._reading_detections,
+            "last_reading_values": self._last_reading_values,
+            "last_poll": self._last_poll.isoformat() if self._last_poll else None,
             "last_updated": datetime.now(UTC).isoformat(),
         }
         await self._store.async_save(data)
@@ -337,6 +403,7 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> dict[str, Any]:
         """Update data via library."""
+        self._last_attempt = datetime.now(UTC)
         try:
             tanks_data, orders_totals = await self.config_entry.runtime_data.client.async_get_all_data()
 
@@ -368,13 +435,17 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
                 "average_price_liter": average_price_per_liter
             }
 
+            # Learn when SMART readings appear, then pick the next poll time
+            now = datetime.now(UTC)
+            self._track_new_readings(tanks_data, now)
+            self.update_interval = self._next_poll_interval(now)
+            self._last_attempt = now  # next poll is scheduled from the end of this update
+
             # Save consumption data...
             await self.async_save_consumption_data()
 
-            # Success: Switch back to normal interval
-            self.update_interval = self._normal_interval
-            self.last_successful_update_time = datetime.now(UTC)
-            LOGGER.debug("Update successful, using normal interval: %s", self.update_interval)
+            self.last_successful_update_time = now
+            LOGGER.debug("Update successful, next poll in %s", self.update_interval)
 
             return {
                 "tanks": tanks_data,

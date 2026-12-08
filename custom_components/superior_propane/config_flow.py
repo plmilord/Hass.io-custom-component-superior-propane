@@ -21,6 +21,7 @@ from .api import (
     SuperiorPropaneApiClientError,
 )
 from .const import (
+    CONF_ADAPTIVE_POLLING,
     CONF_ADAPTIVE_THRESHOLDS,
     CONF_INCLUDE_UNMONITORED,
     CONF_MAX_THRESHOLD,
@@ -69,6 +70,7 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     data={
                         **user_input,
                         CONF_UPDATE_INTERVAL: user_input.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL),
+                        CONF_ADAPTIVE_POLLING: user_input.get(CONF_ADAPTIVE_POLLING, True),
                         CONF_INCLUDE_UNMONITORED: user_input.get(CONF_INCLUDE_UNMONITORED, False),
                         CONF_ADAPTIVE_THRESHOLDS: user_input.get(CONF_ADAPTIVE_THRESHOLDS, True),
                         CONF_MIN_THRESHOLD: user_input.get(CONF_MIN_THRESHOLD, DEFAULT_MIN_CONSUMPTION_LITERS),
@@ -92,6 +94,10 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                             mode=selector.NumberSelectorMode.BOX,
                         ),
                     ),
+                    vol.Optional(
+                        CONF_ADAPTIVE_POLLING,
+                        default=True,
+                    ): selector.BooleanSelector(),
                     vol.Optional(
                         CONF_INCLUDE_UNMONITORED,
                         default=False,
@@ -238,6 +244,10 @@ class SuperiorPropaneOptionsFlowHandler(config_entries.OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     ),
                 ),
+                vol.Optional(
+                    CONF_ADAPTIVE_POLLING,
+                    default=self.config_entry.data.get(CONF_ADAPTIVE_POLLING, True),
+                ): selector.BooleanSelector(),
                 vol.Optional(
                     CONF_INCLUDE_UNMONITORED,
                     default=self.config_entry.data.get(CONF_INCLUDE_UNMONITORED, False),
