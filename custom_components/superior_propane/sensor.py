@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime, time
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.sensor import (
@@ -15,7 +16,9 @@ from homeassistant.const import (
     UnitOfVolume,
 )
 
+from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_INCLUDE_UNMONITORED, DOMAIN, LITERS_TO_CUBIC_METERS, LOGGER
 from .entity import SuperiorPropaneEntity
@@ -29,54 +32,62 @@ if TYPE_CHECKING:
 async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     """Set up the sensor platform."""
     coordinator = entry.runtime_data.coordinator
-
-    # Wait for first data fetch to discover tanks
-    if not coordinator.data or "tanks" not in coordinator.data:
-        LOGGER.warning("No tank data available during sensor setup")
-        return
-
-    entities = []
     include_unmonitored = entry.data.get(CONF_INCLUDE_UNMONITORED, False)
+    known_tank_ids: set[str] = set()
 
-    for tank_data in coordinator.data["tanks"]:
-        if not isinstance(tank_data, dict):
-            continue
+    @callback
+    def _async_add_new_tanks() -> None:
+        """Create sensors for tanks not seen yet (at setup, then after each update)."""
+        if not coordinator.data or "tanks" not in coordinator.data:
+            return
 
-        tank_id = tank_data.get("tank_id")
-        if not tank_id:
-            LOGGER.warning("Skipping tank without tank_id: %s", tank_data)
-            continue
+        entities: list[SensorEntity] = []
+        for tank_data in coordinator.data["tanks"]:
+            if not isinstance(tank_data, dict):
+                continue
 
-        is_on_delivery_plan = tank_data.get("is_on_delivery_plan", False)
-        if not include_unmonitored and not is_on_delivery_plan:
-            LOGGER.info("Skipping unmonitored tank %s (%s) - not on delivery plan", tank_id, tank_data.get("tank_name", "Unknown"))
-            continue
+            tank_id = tank_data.get("tank_id")
+            if not tank_id or tank_id == "Unknown":
+                LOGGER.warning("Skipping tank without tank_id: %s", tank_data)
+                continue
+            if tank_id in known_tank_ids:
+                continue
 
-        # Create all sensors for this tank
-        entities.extend(
-            [
-                # Primary tank sensors
-                SuperiorPropaneLevelSensor(coordinator, tank_data),
-                SuperiorPropaneVolumeSensor(coordinator, tank_data),
-                # Information sensors
-                SuperiorPropaneLastSmartTankUpdateSensor(coordinator, tank_data),
-                SuperiorPropaneLastDeliverySensor(coordinator, tank_data),
-                SuperiorPropaneDaysSinceDeliverySensor(coordinator, tank_data),
-                # Consumption sensors for energy dashboard
-                SuperiorPropaneConsumptionTotalSensor(coordinator, tank_data),
-                SuperiorPropaneConsumptionRateSensor(coordinator, tank_data),
-                SuperiorPropaneAveragePriceLiterSensor(coordinator, tank_data),
-                SuperiorPropaneAveragePriceCubicMeterSensor(coordinator, tank_data),
-                # Data quality sensor
-                SuperiorPropaneDataQualitySensor(coordinator, tank_data),
-            ]
-        )
+            is_on_delivery_plan = tank_data.get("is_on_delivery_plan", False)
+            if not include_unmonitored and not is_on_delivery_plan:
+                LOGGER.debug("Skipping unmonitored tank %s (%s) - not on delivery plan", tank_id, tank_data.get("tank_name", "Unknown"))
+                continue
 
-    if entities:
-        LOGGER.debug("Creating %d sensor entities", len(entities))
-        async_add_entities(entities)
-    else:
+            known_tank_ids.add(tank_id)
+            entities.extend(
+                [
+                    # Primary tank sensors
+                    SuperiorPropaneLevelSensor(coordinator, tank_data),
+                    SuperiorPropaneVolumeSensor(coordinator, tank_data),
+                    # Information sensors
+                    SuperiorPropaneLastSmartTankUpdateSensor(coordinator, tank_data),
+                    SuperiorPropaneLastDeliverySensor(coordinator, tank_data),
+                    SuperiorPropaneDaysSinceDeliverySensor(coordinator, tank_data),
+                    # Consumption sensors for energy dashboard
+                    SuperiorPropaneConsumptionTotalSensor(coordinator, tank_data),
+                    SuperiorPropaneConsumptionRateSensor(coordinator, tank_data),
+                    SuperiorPropaneAveragePriceLiterSensor(coordinator, tank_data),
+                    SuperiorPropaneAveragePriceCubicMeterSensor(coordinator, tank_data),
+                    # Data quality sensor
+                    SuperiorPropaneDataQualitySensor(coordinator, tank_data),
+                ]
+            )
+
+        if entities:
+            LOGGER.debug("Creating %d sensor entities", len(entities))
+            async_add_entities(entities)
+
+    _async_add_new_tanks()
+    if not known_tank_ids:
         LOGGER.warning("No sensors created - check tank data validation")
+
+    # Tanks added to the account later are picked up without reloading the integration
+    entry.async_on_unload(coordinator.async_add_listener(_async_add_new_tanks))
 
 
 class SuperiorPropaneLevelSensor(SuperiorPropaneEntity, SensorEntity):
@@ -146,17 +157,32 @@ class SuperiorPropaneLastSmartTankUpdateSensor(SuperiorPropaneEntity, SensorEnti
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_last_reading"
         self._attr_name = "Last SMART Tank Update"
+        self._attr_device_class = SensorDeviceClass.TIMESTAMP
         self._attr_icon = "mdi:calendar-clock"
 
     @property
-    def native_value(self) -> str | None:
-        """Return the reading date."""
+    def native_value(self) -> datetime | None:
+        """Return the time of the last SMART tank reading."""
         tank_data = self._get_tank_data()
         if not tank_data:
             return None
 
         last_reading = tank_data.get("last_reading", "Unknown")
-        return None if last_reading == "Unknown" else last_reading
+        if last_reading == "Unknown":
+            return None
+
+        # The site returns "YYYY-MM-DD HH:MM:SS" (or a bare date) without a time
+        # zone: interpret it in Home Assistant's local time zone.
+        text = str(last_reading).strip()
+        parsed = dt_util.parse_datetime(text)
+        if parsed is None and (day := dt_util.parse_date(text)) is not None:
+            parsed = datetime.combine(day, time.min)
+        if parsed is None:
+            LOGGER.debug("Unrecognized last reading format for tank %s: %s", self._tank_id, text)
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+        return parsed
 
 
 class SuperiorPropaneLastDeliverySensor(SuperiorPropaneEntity, SensorEntity):
@@ -167,17 +193,20 @@ class SuperiorPropaneLastDeliverySensor(SuperiorPropaneEntity, SensorEntity):
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_last_delivery"
         self._attr_name = "Last Delivery"
+        self._attr_device_class = SensorDeviceClass.DATE
         self._attr_icon = "mdi:truck-delivery"
 
     @property
-    def native_value(self) -> str | None:
+    def native_value(self) -> date | None:
         """Return the last delivery date."""
         tank_data = self._get_tank_data()
         if not tank_data:
             return None
 
         delivery_date = tank_data.get("last_delivery", "Unknown")
-        return None if delivery_date == "Unknown" else delivery_date
+        if delivery_date == "Unknown":
+            return None
+        return dt_util.parse_date(str(delivery_date))
 
 
 class SuperiorPropaneDaysSinceDeliverySensor(SuperiorPropaneEntity, SensorEntity):
@@ -229,7 +258,9 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         if not tank_data:
             return None
 
-        return tank_data.get("consumption_total", 0.0)
+        # None (unknown) rather than 0.0 when no total is available: a drop to 0
+        # would be seen as a meter reset and double-count in the Energy Dashboard.
+        return tank_data.get("consumption_total")
 
 
 class SuperiorPropaneConsumptionRateSensor(SuperiorPropaneEntity, SensorEntity):
@@ -287,10 +318,7 @@ class SuperiorPropaneDataQualitySensor(SuperiorPropaneEntity, SensorEntity):
         if not tank_data:
             return {}
 
-        attrs = {}
-        if tank_data.get("data_corrected"):
-            attrs["data_corrected"] = True
-            attrs["correction_reason"] = "Liters value adjusted to match tank level percentage"
+        attrs = dict(super().extra_state_attributes or {})
         if tank_data.get("consumption_anomaly"):
             attrs["consumption_anomaly"] = True
             attrs["anomaly_reason"] = "Consumption exceeded expected threshold"
@@ -307,17 +335,15 @@ class SuperiorPropaneDataQualitySensor(SuperiorPropaneEntity, SensorEntity):
         if not tank_data:
             return "mdi:shield-off"
 
+        # Values set by SuperiorPropaneDataUpdateCoordinator._validate_tank_data
         quality = tank_data.get("data_quality", "Unknown")
-        has_correction = tank_data.get("data_corrected", False)
-
-        if quality == "Good" and not has_correction:
+        if quality == "Good":
             return "mdi:shield-check"
-        elif quality == "data_inconsistent" or has_correction:
+        if quality == "inconsistent_values":
             return "mdi:shield-alert"
-        elif quality in ["invalid_level", "invalid_tank_size", "calculation_error"]:
+        if quality in ("invalid_level", "invalid_tank_size"):
             return "mdi:shield-off"
-        else:
-            return "mdi:shield-outline"
+        return "mdi:shield-outline"
 
 
 class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity):
@@ -329,7 +355,6 @@ class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_liter"
         self._attr_name = "Average Price (L)"
         self._attr_native_unit_of_measurement = "CAD/L"
-        self._attr_device_class = SensorDeviceClass.MONETARY
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
         self._attr_suggested_display_precision = 3
@@ -354,7 +379,6 @@ class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneEntity, SensorE
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_m3"
         self._attr_name = "Average Price (m³)"
         self._attr_native_unit_of_measurement = "CAD/m³"
-        self._attr_device_class = SensorDeviceClass.MONETARY
         self._attr_state_class = None
         self._attr_icon = "mdi:cash-multiple"
         self._attr_suggested_display_precision = 2

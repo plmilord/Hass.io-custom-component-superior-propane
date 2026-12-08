@@ -14,6 +14,7 @@ from .api import (
     SuperiorPropaneApiClientCommunicationError,
     SuperiorPropaneApiClientAuthenticationError,
     SuperiorPropaneApiClientError,
+    SuperiorPropaneApiClientInvalidCredentialsError,
 )
 from .const import (
     ABSOLUTE_MAX_CONSUMPTION,
@@ -33,7 +34,14 @@ from .const import (
 )
 
 STORAGE_VERSION = 1
-STORAGE_KEY = "superior_propane_consumption"
+# Up to v2.1 every config entry shared this single file, so two accounts
+# overwrote each other's totals. It is now only read once to migrate data.
+LEGACY_STORAGE_KEY = "superior_propane_consumption"
+
+
+def storage_key(entry_id: str) -> str:
+    """Return the storage key of one config entry."""
+    return f"{LEGACY_STORAGE_KEY}_{entry_id}"
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -63,7 +71,9 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         self.config_entry = config_entry
         self._previous_readings: dict[str, float] = {}
         self._consumption_totals: dict[str, float] = {}
-        self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._consumption_rates: dict[str, float] = {}  # m³/h, per tank
+        self._last_change: dict[str, dict[str, Any]] = {}  # {"volume", "time"} of the last volume change
+        self._store = Store(hass, STORAGE_VERSION, storage_key(config_entry.entry_id))
         self._data_quality_flags: dict[str, str] = {}
         self._use_dynamic_thresholds = config_entry.data.get("adaptive_thresholds", True)
         self._min_threshold_override = config_entry.data.get("min_consumption_threshold")
@@ -73,9 +83,18 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
     async def async_load_consumption_data(self) -> None:
         """Load consumption data from storage."""
         stored_data = await self._store.async_load()
+        if not stored_data:
+            # First start since per-entry storage: migrate from the shared legacy file.
+            # Values are keyed by tank id, so each entry only ever uses its own tanks.
+            # The legacy file is kept, as other entries may still need to migrate.
+            stored_data = await Store(self.hass, STORAGE_VERSION, LEGACY_STORAGE_KEY).async_load()
+            if stored_data:
+                LOGGER.info("Migrating consumption data from shared storage to this entry's storage")
         if stored_data:
             self._consumption_totals = stored_data.get("consumption_totals", {})
             self._previous_readings = stored_data.get("previous_readings", {})
+            self._consumption_rates = stored_data.get("consumption_rates", {})
+            self._last_change = stored_data.get("last_change", {})
             LOGGER.debug("Loaded consumption data: %s", self._consumption_totals)
 
     async def async_save_consumption_data(self) -> None:
@@ -84,59 +103,33 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             "version": STORAGE_VERSION,
             "consumption_totals": self._consumption_totals,
             "previous_readings": self._previous_readings,
+            "consumption_rates": self._consumption_rates,
+            "last_change": self._last_change,
             "last_updated": datetime.now(UTC).isoformat(),
         }
         await self._store.async_save(data)
         LOGGER.debug("Saved consumption data: %s", self._consumption_totals)
 
-    def _calculate_dynamic_thresholds(self, tank_size: float, update_interval_hours: float) -> tuple[float, float]:
-        """Calculate dynamic consumption thresholds based on tank size and update interval."""
-        # Use overrides if BOTH are provided
-        if (self._min_threshold_override is not None and self._max_threshold_override is not None):
-            return self._min_threshold_override, self._max_threshold_override
+    def _calculate_dynamic_thresholds(self, tank_size: float, elapsed_hours: float) -> tuple[float, float]:
+        """Return (min, max) consumption thresholds in liters for the elapsed period.
 
-        # Use individual overrides with dynamic calculation for the other
-        if (self._min_threshold_override is not None or self._max_threshold_override is not None):
-            if self._use_dynamic_thresholds:
-                # Calculate dynamic values
-                min_dynamic = (tank_size * MIN_CONSUMPTION_PERCENTAGE * update_interval_hours)
-                max_dynamic = (tank_size * MAX_CONSUMPTION_PERCENTAGE * update_interval_hours)
-                min_dynamic = max(ABSOLUTE_MIN_CONSUMPTION, min_dynamic)
-                max_dynamic = min(ABSOLUTE_MAX_CONSUMPTION, max_dynamic)
-
-                # Use override if provided, otherwise use dynamic
-                min_threshold = (
-                    self._min_threshold_override
-                    if self._min_threshold_override is not None
-                    else min_dynamic
-                )
-                max_threshold = (
-                    self._max_threshold_override
-                    if self._max_threshold_override is not None
-                    else max_dynamic
-                )
-                return min_threshold, max_threshold
-            else:
-                # Use overrides with defaults for missing values
-                return (
-                    (
-                        self._min_threshold_override
-                        if self._min_threshold_override is not None
-                        else DEFAULT_MIN_CONSUMPTION_LITERS
-                    ),
-                    (
-                        self._max_threshold_override
-                        if self._max_threshold_override is not None
-                        else DEFAULT_MAX_CONSUMPTION_LITERS
-                    ),
-                )
-
+        As documented in the options, the configured min/max values are only used
+        when dynamic thresholds are disabled. The config flow always stores them,
+        so they must not take precedence over the dynamic calculation.
+        """
         if not self._use_dynamic_thresholds:
-            return DEFAULT_MIN_CONSUMPTION_LITERS, DEFAULT_MAX_CONSUMPTION_LITERS
+            return (
+                self._min_threshold_override
+                if self._min_threshold_override is not None
+                else DEFAULT_MIN_CONSUMPTION_LITERS,
+                self._max_threshold_override
+                if self._max_threshold_override is not None
+                else DEFAULT_MAX_CONSUMPTION_LITERS,
+            )
 
-        # Dynamic calculation based on tank size
-        min_consumption = tank_size * MIN_CONSUMPTION_PERCENTAGE * update_interval_hours
-        max_consumption = tank_size * MAX_CONSUMPTION_PERCENTAGE * update_interval_hours
+        # Dynamic calculation based on tank size and the time actually elapsed
+        min_consumption = tank_size * MIN_CONSUMPTION_PERCENTAGE * elapsed_hours
+        max_consumption = tank_size * MAX_CONSUMPTION_PERCENTAGE * elapsed_hours
 
         # Apply absolute bounds for safety
         min_consumption = max(ABSOLUTE_MIN_CONSUMPTION, min_consumption)
@@ -199,7 +192,16 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
     def _process_tank_consumption(self, tank: dict[str, Any]) -> None:
         """Process tank data for consumption calculation."""
         tank_id = tank.get("tank_id", "Unknown")
+
+        # Always expose the stored running total, even when this reading is skipped.
+        # The Total Consumption sensor is TOTAL_INCREASING: if it ever reported 0 and
+        # then the real total again, Home Assistant would treat it as a meter reset
+        # and count the whole total a second time in the Energy Dashboard.
+        if tank_id in self._consumption_totals:
+            tank["consumption_total"] = self._consumption_totals[tank_id]
+
         if not self._validate_tank_data(tank):
+            tank["data_quality"] = self._data_quality_flags.get(tank_id, "Unknown")
             LOGGER.warning("Skipping consumption calculation for tank %s due to invalid data", tank_id)
             return
 
@@ -210,8 +212,24 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
             LOGGER.warning("Invalid volume or size for tank %s, skipping consumption", tank_id)
             return
 
-        update_interval_hours = self.update_interval.total_seconds() / SECONDS_PER_HOUR
-        min_threshold, max_threshold = self._calculate_dynamic_thresholds(tank_size, update_interval_hours)
+        # SMART tank readings change less often than we poll, and the poll interval
+        # varies (retry interval after errors). Measure the time actually elapsed
+        # since the volume last changed instead of assuming one update interval.
+        now = datetime.now(UTC)
+        last_change = self._last_change.get(tank_id)
+        elapsed_hours: float | None = None
+        if last_change:
+            try:
+                last_change_time = datetime.fromisoformat(last_change["time"])
+                elapsed_hours = (now - last_change_time).total_seconds() / SECONDS_PER_HOUR
+            except (KeyError, TypeError, ValueError):
+                elapsed_hours = None
+        threshold_hours = (
+            elapsed_hours
+            if elapsed_hours and elapsed_hours > 0
+            else self._normal_interval.total_seconds() / SECONDS_PER_HOUR
+        )
+        min_threshold, max_threshold = self._calculate_dynamic_thresholds(tank_size, threshold_hours)
 
         previous_liters = self._previous_readings.get(tank_id, current_volume)
         consumption_liters = previous_liters - current_volume
@@ -280,9 +298,6 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
                     self._consumption_totals[tank_id],
                 )
 
-        # Store actual previous reading BEFORE updating for rate calculation
-        actual_previous = self._previous_readings.get(tank_id)
-
         # Update previous reading
         self._previous_readings[tank_id] = current_volume
 
@@ -290,22 +305,19 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
         # This is the TOTAL_INCREASING value that Home Assistant uses
         tank["consumption_total"] = self._consumption_totals.get(tank_id, 0.0)
 
-        # Calculate instantaneous consumption rate based on last reading interval
-        # This is for informational purposes only - Energy Dashboard doesn't use this
-        if actual_previous is not None and update_interval_hours > 0:
-            consumption_liters = actual_previous - current_volume
+        # Average consumption rate between the last two volume changes (informational,
+        # not used by the Energy Dashboard). It is only recomputed when the volume
+        # changes and held in between, so it no longer drops to 0 on polls where the
+        # SMART tank has not reported, nor spikes when the retry interval is active.
+        if consumption_liters != 0 or last_change is None:
+            if consumption_liters > 0 and elapsed_hours and elapsed_hours > 0:
+                self._consumption_rates[tank_id] = round(
+                    consumption_liters * LITERS_TO_CUBIC_METERS / elapsed_hours, 4
+                )
+            # A refill says nothing about usage: keep the previous rate
+            self._last_change[tank_id] = {"volume": current_volume, "time": now.isoformat()}
 
-            if consumption_liters > 0:
-                try:
-                    consumption_m3 = consumption_liters * LITERS_TO_CUBIC_METERS
-                    tank["consumption_rate"] = round(consumption_m3 / update_interval_hours, 4)
-                except (ZeroDivisionError, ArithmeticError):
-                    LOGGER.warning("Error calculating consumption rate for tank %s", tank_id)
-                    tank["consumption_rate"] = 0.0
-            else:
-                tank["consumption_rate"] = 0.0
-        else:
-            tank["consumption_rate"] = 0.0
+        tank["consumption_rate"] = self._consumption_rates.get(tank_id, 0.0)
 
         # Add data quality indicator
         tank["data_quality"] = self._data_quality_flags.get(tank_id, "Unknown")
@@ -368,6 +380,11 @@ class SuperiorPropaneDataUpdateCoordinator(DataUpdateCoordinator):
                 "tanks": tanks_data,
                 "orders": self.orders_data
             }
+
+        except SuperiorPropaneApiClientInvalidCredentialsError as exception:
+            # The site rejected the username/password: start Home Assistant's re-auth flow
+            self.update_interval = self._normal_interval
+            raise ConfigEntryAuthFailed(f"Invalid credentials: {exception}") from exception
 
         except SuperiorPropaneApiClientAuthenticationError as exception:
             self.update_interval = self._retry_interval

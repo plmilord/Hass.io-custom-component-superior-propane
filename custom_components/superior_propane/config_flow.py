@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Mapping
+from typing import Any
+
+import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from slugify import slugify
 
 from .api import (
@@ -52,10 +58,10 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict | None = None) -> config_entries.ConfigFlowResult:
         """Handle a flow initialized by the user."""
-        errors = {}
+        errors: dict[str, str] = {}
         if user_input is not None:
-            try:
-                await self._test_credentials(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
+            errors = await self._async_validate_credentials(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
+            if not errors:
                 await self.async_set_unique_id(slugify(user_input[CONF_USERNAME]))
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -69,13 +75,6 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                         CONF_MAX_THRESHOLD: user_input.get(CONF_MAX_THRESHOLD, DEFAULT_MAX_CONSUMPTION_LITERS),
                     },
                 )
-            except SuperiorPropaneApiClientAuthenticationError:
-                errors["base"] = "auth"
-            except SuperiorPropaneApiClientCommunicationError:
-                errors["base"] = "connection"
-            except SuperiorPropaneApiClientError as err:
-                LOGGER.exception("Unexpected error: %s", err)
-                errors["base"] = "unknown"
 
         return self.async_show_form(
             step_id="user",
@@ -130,49 +129,64 @@ class SuperiorPropaneFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_reauth(self, user_input: dict | None = None) -> config_entries.ConfigFlowResult:
-        """Handle re-authentication flow."""
-        errors = {}
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> config_entries.ConfigFlowResult:
+        """Start re-authentication when the stored credentials are rejected."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(self, user_input: dict | None = None) -> config_entries.ConfigFlowResult:
+        """Ask for new credentials and update the existing entry."""
+        errors: dict[str, str] = {}
+        reauth_entry = self._get_reauth_entry()
+
         if user_input is not None:
-            try:
-                await self._test_credentials(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
-                entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
-                self.hass.config_entries.async_update_entry(
-                    entry,
-                    data={
-                        **entry.data,
+            errors = await self._async_validate_credentials(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
+            if not errors:
+                # The entry's unique_id is the account email: refuse switching to another account
+                await self.async_set_unique_id(slugify(user_input[CONF_USERNAME]))
+                self._abort_if_unique_id_mismatch(reason="wrong_account")
+                return self.async_update_reload_and_abort(
+                    reauth_entry,
+                    data_updates={
                         CONF_USERNAME: user_input[CONF_USERNAME],
                         CONF_PASSWORD: user_input[CONF_PASSWORD],
                     },
                 )
-                return self.async_abort(reason="reauth_successful")
-            except SuperiorPropaneApiClientAuthenticationError:
-                errors["base"] = "auth"
-            except SuperiorPropaneApiClientCommunicationError:
-                errors["base"] = "connection"
-            except SuperiorPropaneApiClientError as err:
-                LOGGER.exception("Unexpected error: %s", err)
-                errors["base"] = "unknown"
 
         return self.async_show_form(
-            step_id="reauth",
-            data_schema=self._get_common_schema(),
-            description_placeholders={"title": f"Re-authenticate Superior Propane ({self.context.get('unique_id')})"},
+            step_id="reauth_confirm",
+            data_schema=self.add_suggested_values_to_schema(
+                self._get_common_schema(),
+                {CONF_USERNAME: reauth_entry.data.get(CONF_USERNAME)},
+            ),
             errors=errors,
         )
 
-    async def _test_credentials(self, username: str, password: str) -> None:
-        """Validate credentials."""
-        from homeassistant.helpers.aiohttp_client import async_get_clientsession
-        
-        session = async_get_clientsession(self.hass)
+    async def _async_validate_credentials(self, username: str, password: str) -> dict[str, str]:
+        """Log in with a dedicated session and return form errors (empty if valid)."""
         client = SuperiorPropaneApiClient(
             username=username,
             password=password,
-            session=session,
+            session_factory=lambda: async_create_clientsession(self.hass),
+            # Fail fast: the default polling retries could keep the form spinning for minutes
+            max_retries=2,
+            retry_delay=0,
         )
-        if not await client.async_test_connection():
-            raise SuperiorPropaneApiClientAuthenticationError("Invalid credentials")
+        try:
+            if not await client.async_test_connection():
+                return {"base": "no_tanks"}
+        except SuperiorPropaneApiClientAuthenticationError:
+            return {"base": "auth"}
+        except (SuperiorPropaneApiClientCommunicationError, aiohttp.ClientError, asyncio.TimeoutError):
+            return {"base": "connection"}
+        except SuperiorPropaneApiClientError as err:
+            LOGGER.warning("Superior Propane API error during validation: %s", err)
+            return {"base": "unknown"}
+        except Exception:  # noqa: BLE001
+            LOGGER.exception("Unexpected error during credential validation")
+            return {"base": "unknown"}
+        finally:
+            await client.async_close()
+        return {}
 
     @staticmethod
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
@@ -202,7 +216,8 @@ class SuperiorPropaneOptionsFlowHandler(config_entries.OptionsFlow):
             data = dict(self.config_entry.data)
             data.update(user_input)
             self.hass.config_entries.async_update_entry(self.config_entry, data=data)
-            await self.hass.config_entries.async_reload(self.config_entry.entry_id)
+            # Single reload, scheduled after the flow finishes (no update listener)
+            self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)
             return self.async_create_entry(title="", data={})
 
         return self.async_show_form(step_id="init", data_schema=self._get_options_schema())

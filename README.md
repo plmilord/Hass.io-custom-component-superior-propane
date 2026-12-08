@@ -27,13 +27,14 @@ This integration brings all that tank monitoring data directly into your Home As
 
 ## Features
 
-- **Multi-Tank Support**: Automatically discovers and monitors all tanks on your Superior Propane account
+- **Multi-Tank Support**: Automatically discovers and monitors all tanks on your Superior Propane account, including tanks added later (no reload needed)
+- **Multiple Accounts**: Each account is a separate integration entry with its own consumption history
 - **Real-Time Monitoring**: Track tank level %, current volume, capacity, reading dates, and delivery history
 - **Energy Dashboard Integration**: Built-in consumption tracking with proper `state_class: total_increasing` for Home Assistant's Energy Dashboard
 - **Smart Analytics**: Monitor consumption rates, calculate days since last delivery, and track usage patterns
 - **Native HA Integration**: No external scripts, automations, or additional hardware required
 - **HACS Compatible**: Easy installation and automatic updates
-- **Secure Authentication**: Uses your existing mySuperior portal credentials
+- **Secure Authentication**: Uses your existing mySuperior portal credentials, with a re-authentication prompt if your password changes
 
 ## Tank Data Tracked
 
@@ -44,20 +45,34 @@ For each propane tank on your Superior Propane account, the integration provides
 - **Current Volume** (L) - Exact volume currently in the tank in your unit system
 
 ### Delivery and Maintenance Information
-- **Last SMART Tank Update** - Date of last level measurement by Superior Propane
-- **Last Delivery** - Date of last propane delivery
-- **Number of Days Since Delivery** - Automatically calculated number of days since last refill
+- **Last SMART Tank Update** (timestamp) - Date and time of the last level measurement by Superior Propane
+- **Last Delivery** (date) - Date of last propane delivery
+- **Days Since Delivery** - Automatically calculated number of days since last refill
 
 ### Energy Dashboard Integration
-- **Total Consumption** (m³) - Cumulative gas consumption with the "total_increasing" status class
-- **Consumption Rate** (L/h) - Current consumption rate for trend analysis
-- **Average Price Paid** (CAD/L) - Average price paid for propane deliveries from your account
+- **Total Consumption** (m³) - Cumulative gas consumption with the "total_increasing" state class
+- **Consumption Rate** (L/h) - Average consumption rate between the last two SMART tank readings
+- **Average Price (L)** (CAD/L) - Average price paid per liter for propane deliveries on your account
+- **Average Price (m³)** (CAD/m³) - Same average price per m³, to use as the gas price in the Energy Dashboard
+
+### Diagnostics
+- **Data Quality** - Consistency check of the reported level and volume (`Good`, `inconsistent_values`, `invalid_level`, `invalid_tank_size`), with refill and consumption anomaly attributes
 
 ## What you need
 
+- Home Assistant **2024.11** or newer
 - Active Superior Propane account with propane service
 - Registered [mySuperior account](https://mysuperior.superiorpropane.com/account/individualLogin)
 - Email address and password for your mySuperior account
+
+## Configuration options
+
+These can be set when adding the integration and changed later under **Configure**:
+
+- **Update interval** (seconds, default 7200) - How often the mySuperior portal is checked
+- **Include unmonitored tanks** - Also add tanks that are not on a delivery plan
+- **Use dynamic consumption thresholds** (recommended) - Thresholds scale with tank size and the time between readings
+- **Minimum / maximum consumption** (liters) - Fixed thresholds, only used when dynamic thresholds are disabled. Readings outside them are still recorded; high ones are flagged as anomalies
 
 ## Installation
 
