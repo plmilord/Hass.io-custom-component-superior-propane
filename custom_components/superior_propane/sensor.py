@@ -20,8 +20,19 @@ from homeassistant.const import (
 from homeassistant.core import callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import VolumeConverter
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-from .const import CONF_INCLUDE_UNMONITORED, DOMAIN, LITERS_TO_CUBIC_METERS, LOGGER
+from .const import (
+    CONF_INCLUDE_UNMONITORED,
+    CURRENCY_PER_CUBIC_FOOT,
+    CURRENCY_PER_CUBIC_METER,
+    CURRENCY_PER_GALLON,
+    CURRENCY_PER_LITER,
+    DOMAIN,
+    LITERS_TO_CUBIC_METERS,
+    LOGGER,
+)
 from .entity import SuperiorPropaneEntity
 
 if TYPE_CHECKING:
@@ -424,49 +435,78 @@ class SuperiorPropaneDataQualitySensor(SuperiorPropaneEntity, SensorEntity):
         return "mdi:shield-outline"
 
 
-class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneEntity, SensorEntity):
-    """Average price per liter (for display)."""
+class SuperiorPropaneAveragePriceSensor(SuperiorPropaneEntity, SensorEntity):
+    """Base for average price sensors, in the volume unit of the Home Assistant unit system.
+
+    Home Assistant never converts price units (there is no "price per volume" device
+    class), so the conversion is done here. The unit follows the unit system on the
+    next update after it changes."""
+
+    _price_key: str
+    _attr_state_class = None
+    _attr_icon = "mdi:cash-multiple"
+    _attr_suggested_display_precision = 3
 
     def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator, tank_data)
-        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_liter"
-        self._attr_translation_key = "average_price_liter"
-        self._attr_native_unit_of_measurement = "CAD/L"
-        self._attr_state_class = None
-        self._attr_icon = "mdi:cash-multiple"
-        self._attr_suggested_display_precision = 3
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_{self._price_key}"
+        self._attr_translation_key = self._price_key
+
+    @property
+    def _us_customary(self) -> bool:
+        """Return True when Home Assistant uses the US customary unit system."""
+        return self.hass is not None and self.hass.config.units is US_CUSTOMARY_SYSTEM
+
+    def _orders_value(self, key: str) -> float | None:
+        """Return a value from the orders totals, or None."""
+        orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
+        if not orders_data:
+            return None
+        return orders_data.get(key)
+
+
+class SuperiorPropaneAveragePriceLiterSensor(SuperiorPropaneAveragePriceSensor):
+    """Average price of liquid propane: CAD/L, or CAD/gal with US customary units."""
+
+    _price_key = "average_price_liter"
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        """Return the price unit for the unit system."""
+        return CURRENCY_PER_GALLON if self._us_customary else CURRENCY_PER_LITER
 
     @property
     def native_value(self) -> float | None:
-        """Return the average price per liter."""
-        orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
-        if orders_data:
-            price = orders_data.get("average_price_liter")
-            if price is not None:
-                return round(price, 3)
-        return None
+        """Return the average price per litre, or per gallon."""
+        price = self._orders_value("average_price_liter")
+        if price is None:
+            return None
+        if self._us_customary:
+            price *= VolumeConverter.convert(1, UnitOfVolume.GALLONS, UnitOfVolume.LITERS)
+        return round(price, 3)
 
 
-class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneEntity, SensorEntity):
-    """Average price per cubic meter (for Energy Dashboard)."""
+class SuperiorPropaneAveragePriceCubicMeterSensor(SuperiorPropaneAveragePriceSensor):
+    """Average price of propane gas: CAD/m³, or CAD/ft³ with US customary units (Energy Dashboard)."""
 
-    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
-        """Initialize the sensor."""
-        super().__init__(coordinator, tank_data)
-        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_average_price_m3"
-        self._attr_translation_key = "average_price_m3"
-        self._attr_native_unit_of_measurement = "CAD/m³"
-        self._attr_state_class = None
-        self._attr_icon = "mdi:cash-multiple"
-        self._attr_suggested_display_precision = 2
+    _price_key = "average_price_m3"
+
+    @property
+    def native_unit_of_measurement(self) -> str:
+        """Return the price unit for the unit system."""
+        return CURRENCY_PER_CUBIC_FOOT if self._us_customary else CURRENCY_PER_CUBIC_METER
 
     @property
     def native_value(self) -> float | None:
-        """Return the average price per cubic meter."""
-        orders_data = self.coordinator.data.get("orders") if self.coordinator.data else None
-        if orders_data:
-            price = orders_data.get("average_price_m3")
-            if price is not None:
-                return round(price, 2)
-        return None
+        """Return the average price per cubic meter, or per cubic foot."""
+        if not self._us_customary:
+            price = self._orders_value("average_price_m3")
+            return None if price is None else round(price, 2)
+
+        # From the more precise litre price: the m³ price is already rounded to 2 decimals
+        price_liter = self._orders_value("average_price_liter")
+        if price_liter is None:
+            return None
+        price_m3 = price_liter / LITERS_TO_CUBIC_METERS
+        return round(price_m3 * VolumeConverter.convert(1, UnitOfVolume.CUBIC_FEET, UnitOfVolume.CUBIC_METERS), 4)

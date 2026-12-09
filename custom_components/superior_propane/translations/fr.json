@@ -110,10 +110,10 @@
                 "name": "Qualité des données"
             },
             "average_price_liter": {
-                "name": "Prix moyen (L)"
+                "name": "Prix moyen (liquide)"
             },
             "average_price_m3": {
-                "name": "Prix moyen (m³)"
+                "name": "Prix moyen (gaz)"
             }
         }
     }

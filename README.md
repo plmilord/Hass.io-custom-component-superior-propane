@@ -56,12 +56,12 @@ For each propane tank on your Superior Propane account, the integration provides
 - **Total Consumption (gas)** (m³) - Cumulative gas consumption with the "total_increasing" state class, to use in the Energy Dashboard
 - **Total Consumption (liquid)** (L) - Same cumulative consumption in litres of liquid propane, the unit used on your invoices (the Energy Dashboard only accepts gas volumes such as m³ or ft³, not litres)
 - **Consumption Rate** (L/h) - Average consumption rate between the last two SMART tank readings
-- **Average Price (L)** (CAD/L) - Average price paid per liter for propane deliveries on your account
-- **Average Price (m³)** (CAD/m³) - Same average price per m³, to use as the gas price in the Energy Dashboard
+- **Average Price (liquid)** (CAD/L) - Average price paid per litre for propane deliveries on your account
+- **Average Price (gas)** (CAD/m³) - Same average price per m³ of gas, to use as the gas price in the Energy Dashboard
 
 ### Units
 
-Volumes and the consumption rate follow the unit system selected in Home Assistant (**Settings → System → General**): with US customary, litres are shown as gallons, m³ as ft³ and L/h as gal/h. After changing the unit system, accept the offer to update the units of existing entities, then restart Home Assistant. A unit chosen by hand in an entity's settings always takes precedence. Prices stay in CAD/L and CAD/m³, as on the mySuperior portal.
+Volumes and the consumption rate follow the unit system selected in Home Assistant (**Settings → System → General**): with US customary, litres are shown as gallons, m³ as ft³ and L/h as gal/h. After changing the unit system, accept the offer to update the units of existing entities, then restart Home Assistant. A unit chosen by hand in an entity's settings always takes precedence. Home Assistant does not convert price units, so the integration converts the average prices itself: CAD/gal and CAD/ft³ with US customary, CAD/L and CAD/m³ with metric. They follow the unit system on the next update after it changes.
 
 ### Diagnostics
 - **Data Quality** - Consistency check of the reported level and volume (`Good`, `inconsistent_values`, `invalid_level`, `invalid_tank_size`), with refill and consumption anomaly attributes

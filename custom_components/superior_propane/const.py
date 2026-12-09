@@ -1,6 +1,5 @@
 """Constants for Superior Propane."""
 
-from homeassistant.const import CURRENCY_DOLLAR
 from logging import Logger, getLogger
 
 LOGGER: Logger = getLogger(__package__)
@@ -51,8 +50,11 @@ LITERS_TO_CUBIC_METERS = 0.272297  # Propane litre to cubic meters conversion (a
 PERCENT_MULTIPLIER = 100.0  # For percentage calculations
 SECONDS_PER_HOUR = 3600  # Seconds in an hour
 
-# Unit for average price
-CURRENCY_PER_LITER = f"{CURRENCY_DOLLAR}/L"
+# Units for average prices (Canadian dollars, as billed by Superior Propane)
+CURRENCY_PER_LITER = "CAD/L"
+CURRENCY_PER_GALLON = "CAD/gal"
+CURRENCY_PER_CUBIC_METER = "CAD/m³"
+CURRENCY_PER_CUBIC_FOOT = "CAD/ft³"
 
 # Retry settings for API
 MAX_API_RETRIES = 4  # Maximum number of API retries

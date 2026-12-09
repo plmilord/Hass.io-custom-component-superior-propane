@@ -110,10 +110,10 @@
                 "name": "Data quality"
             },
             "average_price_liter": {
-                "name": "Average price (L)"
+                "name": "Average price (liquid)"
             },
             "average_price_m3": {
-                "name": "Average price (m³)"
+                "name": "Average price (gas)"
             }
         }
     }
