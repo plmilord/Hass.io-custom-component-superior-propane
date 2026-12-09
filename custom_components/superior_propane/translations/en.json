@@ -87,7 +87,10 @@
                 "name": "Days since delivery"
             },
             "consumption_total": {
-                "name": "Total consumption"
+                "name": "Total consumption (gas)"
+            },
+            "consumption_total_liquid": {
+                "name": "Total consumption (liquid)"
             },
             "consumption_rate": {
                 "name": "Consumption rate"

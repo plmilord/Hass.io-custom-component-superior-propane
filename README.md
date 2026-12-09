@@ -50,17 +50,22 @@ For each propane tank on your Superior Propane account, the integration provides
 - **Days Since Delivery** - Automatically calculated number of days since last refill
 
 ### Energy Dashboard Integration
-- **Total Consumption** (m³) - Cumulative gas consumption with the "total_increasing" state class
+- **Total Consumption (gas)** (m³) - Cumulative gas consumption with the "total_increasing" state class, to use in the Energy Dashboard
+- **Total Consumption (liquid)** (L) - Same cumulative consumption in litres of liquid propane, the unit used on your invoices (the Energy Dashboard only accepts gas volumes such as m³ or ft³, not litres)
 - **Consumption Rate** (L/h) - Average consumption rate between the last two SMART tank readings
 - **Average Price (L)** (CAD/L) - Average price paid per liter for propane deliveries on your account
 - **Average Price (m³)** (CAD/m³) - Same average price per m³, to use as the gas price in the Energy Dashboard
+
+### Units
+
+Volumes and the consumption rate follow the unit system selected in Home Assistant (**Settings → System → General**): with US customary, litres are shown as gallons, m³ as ft³ and L/h as gal/h. After changing the unit system, accept the offer to update the units of existing entities, then restart Home Assistant. A unit chosen by hand in an entity's settings always takes precedence. Prices stay in CAD/L and CAD/m³, as on the mySuperior portal.
 
 ### Diagnostics
 - **Data Quality** - Consistency check of the reported level and volume (`Good`, `inconsistent_values`, `invalid_level`, `invalid_tank_size`), with refill and consumption anomaly attributes
 
 ## What you need
 
-- Home Assistant **2024.11** or newer
+- Home Assistant **2025.5** or newer
 - Active Superior Propane account with propane service
 - Registered [mySuperior account](https://mysuperior.superiorpropane.com/account/individualLogin)
 - Email address and password for your mySuperior account

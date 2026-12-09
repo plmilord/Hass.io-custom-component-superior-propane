@@ -14,6 +14,7 @@ from homeassistant.const import (
     PERCENTAGE,
     UnitOfTime,
     UnitOfVolume,
+    UnitOfVolumeFlowRate,
 )
 
 from homeassistant.core import callback
@@ -70,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
                     SuperiorPropaneDaysSinceDeliverySensor(coordinator, tank_data),
                     # Consumption sensors for energy dashboard
                     SuperiorPropaneConsumptionTotalSensor(coordinator, tank_data),
+                    SuperiorPropaneConsumptionTotalLiquidSensor(coordinator, tank_data),
                     SuperiorPropaneConsumptionRateSensor(coordinator, tank_data),
                     SuperiorPropaneAveragePriceLiterSensor(coordinator, tank_data),
                     SuperiorPropaneAveragePriceCubicMeterSensor(coordinator, tank_data),
@@ -246,7 +248,7 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_consumption_total"
         self._attr_translation_key = "consumption_total"
-        self._attr_native_unit_of_measurement = "m³"
+        self._attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
         self._attr_device_class = SensorDeviceClass.GAS
         self._attr_state_class = SensorStateClass.TOTAL_INCREASING
         self._attr_icon = "mdi:fire"
@@ -263,6 +265,38 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         return tank_data.get("consumption_total")
 
 
+class SuperiorPropaneConsumptionTotalLiquidSensor(SuperiorPropaneEntity, SensorEntity):
+    """Total consumption as liquid propane (litres), the unit used on invoices.
+
+    Not usable in the Energy Dashboard, which only accepts gas volumes (m³, ft³,
+    CCF) or energy. Device class VOLUME (not GAS) so that Home Assistant converts
+    it to gallons, not to cubic feet of gas, with the US customary unit system."""
+
+    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, tank_data)
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_consumption_total_liquid"
+        self._attr_translation_key = "consumption_total_liquid"
+        self._attr_native_unit_of_measurement = UnitOfVolume.LITERS
+        self._attr_device_class = SensorDeviceClass.VOLUME
+        self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+        self._attr_suggested_display_precision = 1
+        self._attr_icon = "mdi:propane-tank-outline"
+
+    @property
+    def native_value(self) -> float | None:
+        """Return total consumption in litres of liquid propane."""
+        tank_data = self._get_tank_data()
+        if not tank_data:
+            return None
+
+        # Derived from the gas total, so it follows the same rules (None, not 0.0)
+        total_m3 = tank_data.get("consumption_total")
+        if total_m3 is None:
+            return None
+        return round(total_m3 / LITERS_TO_CUBIC_METERS, 2)
+
+
 class SuperiorPropaneConsumptionRateSensor(SuperiorPropaneEntity, SensorEntity):
     """Consumption rate sensor showing current hourly usage (informational only).
 
@@ -274,7 +308,8 @@ class SuperiorPropaneConsumptionRateSensor(SuperiorPropaneEntity, SensorEntity):
         super().__init__(coordinator, tank_data)
         self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_consumption_rate"
         self._attr_translation_key = "consumption_rate"
-        self._attr_native_unit_of_measurement = "L/h"
+        self._attr_native_unit_of_measurement = UnitOfVolumeFlowRate.LITERS_PER_HOUR
+        self._attr_device_class = SensorDeviceClass.VOLUME_FLOW_RATE
         self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_icon = "mdi:speedometer"
 
