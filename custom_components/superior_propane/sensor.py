@@ -69,6 +69,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: SuperiorPropaneConfigEnt
                     SuperiorPropaneLastSmartTankUpdateSensor(coordinator, tank_data),
                     SuperiorPropaneLastDeliverySensor(coordinator, tank_data),
                     SuperiorPropaneDaysSinceDeliverySensor(coordinator, tank_data),
+                    SuperiorPropaneScheduledDeliverySensor(coordinator, tank_data),
+                    SuperiorPropaneNextFillSensor(coordinator, tank_data),
                     # Consumption sensors for energy dashboard
                     SuperiorPropaneConsumptionTotalSensor(coordinator, tank_data),
                     SuperiorPropaneConsumptionTotalLiquidSensor(coordinator, tank_data),
@@ -132,6 +134,7 @@ class SuperiorPropaneVolumeSensor(SuperiorPropaneEntity, SensorEntity):
         self._attr_native_unit_of_measurement = UnitOfVolume.LITERS
         self._attr_device_class = SensorDeviceClass.VOLUME
         self._attr_state_class = None
+        self._attr_suggested_display_precision = 0
         self._attr_icon = "mdi:propane-tank"
 
     @property
@@ -211,6 +214,45 @@ class SuperiorPropaneLastDeliverySensor(SuperiorPropaneEntity, SensorEntity):
         return dt_util.parse_date(str(delivery_date))
 
 
+class SuperiorPropaneDateSensor(SuperiorPropaneEntity, SensorEntity):
+    """Base for date sensors read from a "YYYY-MM-DD" tank field."""
+
+    _data_key: str
+
+    def __init__(self, coordinator: SuperiorPropaneDataUpdateCoordinator, tank_data: dict[str, Any]) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator, tank_data)
+        self._attr_unique_id = f"{DOMAIN}_{tank_data['customer_number']}_{tank_data['tank_id']}_{self._data_key}"
+        self._attr_translation_key = self._data_key
+        self._attr_device_class = SensorDeviceClass.DATE
+
+    @property
+    def native_value(self) -> date | None:
+        """Return the date, or None when Superior has none."""
+        tank_data = self._get_tank_data()
+        if not tank_data:
+            return None
+
+        value = tank_data.get(self._data_key, "Unknown")
+        if value == "Unknown":
+            return None
+        return dt_util.parse_date(str(value))
+
+
+class SuperiorPropaneScheduledDeliverySensor(SuperiorPropaneDateSensor):
+    """Date of the delivery scheduled by Superior (unknown when no order is pending)."""
+
+    _data_key = "delivery_date"
+    _attr_icon = "mdi:truck-fast"
+
+
+class SuperiorPropaneNextFillSensor(SuperiorPropaneDateSensor):
+    """Next fill date forecast by Superior from the tank usage."""
+
+    _data_key = "next_fill"
+    _attr_icon = "mdi:calendar-arrow-right"
+
+
 class SuperiorPropaneDaysSinceDeliverySensor(SuperiorPropaneEntity, SensorEntity):
     """Days since last delivery sensor."""
 
@@ -251,6 +293,7 @@ class SuperiorPropaneConsumptionTotalSensor(SuperiorPropaneEntity, SensorEntity)
         self._attr_native_unit_of_measurement = UnitOfVolume.CUBIC_METERS
         self._attr_device_class = SensorDeviceClass.GAS
         self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+        self._attr_suggested_display_precision = 2
         self._attr_icon = "mdi:fire"
 
     @property

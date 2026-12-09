@@ -482,9 +482,16 @@ class SuperiorPropaneApiClient:
         current_volume = field("adds_fill")
         customer_number = field("adds_customer_number")
         is_on_delivery_plan = str(tank.get("isOnDeliveryPlan")) == "1"
-        last_delivery = field("adds_last_fill")
-        if last_delivery != "Unknown":
-            last_delivery = str(last_delivery).split(" ")[0]
+        def date_field(key: str) -> str:
+            """Return the date part of a "YYYY-MM-DD HH:MM:SS" field, or "Unknown"."""
+            value = field(key)
+            return value if value == "Unknown" else str(value).split(" ")[0]
+
+        last_delivery = date_field("adds_last_fill")
+        # Date of the delivery scheduled by Superior, null when no order is pending
+        delivery_date = date_field("adds_delivery_date")
+        # Superior's own forecast of the next fill
+        next_fill = date_field("adds_next_fill")
         last_reading = field("adds_last_reading")
         level = field("adds_fill_percentage")
         tank_name = field("tank_name")
@@ -494,10 +501,12 @@ class SuperiorPropaneApiClient:
             "address": address,
             "current_volume": current_volume,
             "customer_number": customer_number,
+            "delivery_date": delivery_date,
             "is_on_delivery_plan": is_on_delivery_plan,
             "last_delivery": last_delivery,
             "last_reading": last_reading,
             "level": level,
+            "next_fill": next_fill,
             "tank_id": tank_id,
             "tank_name": tank_name,
             "tank_number": tank_number,

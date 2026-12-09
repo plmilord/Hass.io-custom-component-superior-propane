@@ -48,6 +48,9 @@ For each propane tank on your Superior Propane account, the integration provides
 - **Last SMART Tank Update** (timestamp) - Date and time of the last level measurement by Superior Propane
 - **Last Delivery** (date) - Date of last propane delivery
 - **Days Since Delivery** - Automatically calculated number of days since last refill
+- **Delivery Scheduled** (on/off) - On while Superior Propane has a delivery scheduled for the tank
+- **Scheduled Delivery Date** (date) - Date of the scheduled delivery, unknown when no order is pending
+- **Estimated Next Fill** (date) - Next fill date forecast by Superior Propane from your usage
 
 ### Energy Dashboard Integration
 - **Total Consumption (gas)** (m³) - Cumulative gas consumption with the "total_increasing" state class, to use in the Energy Dashboard
@@ -104,10 +107,11 @@ When reporting a problem, please attach the diagnostics file: **Settings > Devic
 
 ### To do
 
-- [ ] Add delivery switch when 'adds_delivery_date' is not declared
+- None at the moment
 
 ### Completed
 
+- [x] Delivery sensors (scheduled delivery, estimated next fill) instead of a delivery switch: ordering from Home Assistant would place a paid order without reviewing the delivery date and payment card
 - [x] Adjust refresh rates based on reading frequency (adaptive polling)
 - [x] Convert gas consumption units from m³ to liters of liquid
 - [x] Option to allow the addition of all tanks present on your account (supervised and unsupervised)
