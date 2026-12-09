@@ -70,6 +70,11 @@
         }
     },
     "entity": {
+        "binary_sensor": {
+            "delivery_scheduled": {
+                "name": "Livraison planifiée"
+            }
+        },
         "sensor": {
             "level": {
                 "name": "Niveau"
@@ -85,6 +90,12 @@
             },
             "days_since_delivery": {
                 "name": "Jours depuis la livraison"
+            },
+            "delivery_date": {
+                "name": "Date de livraison planifiée"
+            },
+            "next_fill": {
+                "name": "Prochain remplissage prévu"
             },
             "consumption_total": {
                 "name": "Consommation totale (gaz)"
