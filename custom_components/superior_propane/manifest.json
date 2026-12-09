@@ -9,5 +9,5 @@
     "requirements": [
       "beautifulsoup4>=4.11.0"
     ],
-    "version": "2.4"
+    "version": "2.5"
 }
