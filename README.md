@@ -119,4 +119,4 @@ When reporting a problem, please attach the diagnostics file: **Settings > Devic
 
 ## Inspiration / Credits
 
-- https://github.com/connorgallopo/Superior-Plus-Propane | Forked project, initial inspiration!
+This integration is a fork of [Superior Plus Propane](https://github.com/connorgallopo/Superior-Plus-Propane-US-and-CA) by Connor Gallopo and still contains portions of its code. The original project was started from the integration_blueprint template by Joakim Sørensen (@ludeeus). Both are used under the MIT License; their copyright notices are in the [LICENSE](LICENSE) file.
